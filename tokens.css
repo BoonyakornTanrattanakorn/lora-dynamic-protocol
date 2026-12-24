@@ -1,0 +1,26 @@
+/* tokens.css: shared colours and type. SF colours follow the SF everywhere on the page. */
+:root {
+  color-scheme: light;
+  --page: #f4f5f6; --surface: #ffffff; --sunken: #eceef0; --line: #d5d9dd; --line-strong: #8a9199;
+  --ink: #191919; --ink-2: #565c63; --focus: #1b64be; --action: #1b4f94; --action-ink: #ffffff;
+  --sf7: #257de0; --sf8: #f47230; --sf9: #00b894; --sf10: #f2a600; --sf11: #ee7fac; --sf12: #008a17;
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+  --good-ink: #006c10; --critical-ink: #b02425;
+  --font: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #111213; --surface: #191919; --sunken: #232527; --line: #383c40; --line-strong: #7d858d;
+    --ink: #efefef; --ink-2: #a9afb5; --focus: #6aabf1; --action: #9dc8f7; --action-ink: #10253f;
+    --sf7: #338ced; --sf8: #e76624; --sf9: #00a888; --sf10: #d28e05; --sf11: #e24d8b; --sf12: #0aac23;
+    --good-ink: #4fd063; --critical-ink: #ff8f8f;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #111213; --surface: #191919; --sunken: #232527; --line: #383c40; --line-strong: #7d858d;
+  --ink: #efefef; --ink-2: #a9afb5; --focus: #6aabf1; --action: #9dc8f7; --action-ink: #10253f;
+  --sf7: #338ced; --sf8: #e76624; --sf9: #00a888; --sf10: #d28e05; --sf11: #e24d8b; --sf12: #0aac23;
+  --good-ink: #4fd063; --critical-ink: #ff8f8f;
+}

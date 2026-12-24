@@ -1,0 +1,54 @@
+/* charts.css: styles for charts.js. Colours come from tokens.css. */
+.ch-root { position: relative; min-width: 0; background: var(--surface); color: var(--ink); font: 12px/1.4 var(--font); font-variant-numeric: tabular-nums; }
+.ch-plots { cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.ch-plots:focus { outline: none; }
+.ch-plots:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.ch-root svg { display: block; overflow: visible; }
+.ch-panel + .ch-panel { margin-top: 4px; }
+.ch-axis { margin-top: 0; }
+.ch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 4px 0 3px; }
+.ch-title { font-weight: 600; font-size: 13px; }
+.ch-key { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); }
+.ch-swatch { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--c, var(--ink-2)); }
+.ch-swatch-down { border-top: 2px dashed var(--ink-2); width: 18px; }
+.ch-swatch-up { border-top: 2px dotted var(--ink); width: 18px; }
+.ch-swatch-solid { border-top-width: 6px; }
+.ch-swatch-pale { height: 11px; border: 0; background: var(--ink-2); opacity: .3; }
+.ch-swatch-got { height: 10px; border: 0; background: var(--ink-2); }
+.ch-swatch-apart { height: 8px; width: 8px; border: 0; background: var(--critical); }
+.ch-swatch-clip { width: 0; border: 4px solid transparent; border-top: 0; border-bottom: 6px solid var(--ink-2); }
+.ch-note { margin: 8px 8px 8px 38px; padding: 8px 10px; background: var(--sunken); color: var(--ink); }
+.ch-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding-left: 38px; color: var(--ink-2); }
+
+.ch-root text { font: 11px var(--font); fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ch-root text.ch-phasename { fill: var(--ink); font-size: 12px; }
+.ch-root text.ch-label { fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.ch-root text.ch-badtext { fill: var(--critical-ink); font-weight: 600; }
+.ch-ground { fill: var(--sunken); opacity: .65; }
+.ch-phase { stroke: var(--line-strong); stroke-width: 1; opacity: .5; }
+.ch-grid { stroke: var(--line); stroke-width: 1; }
+.ch-base { stroke: var(--line-strong); stroke-width: 1; }
+.ch-lost { fill: var(--critical); opacity: .08; }
+.ch-zero { stroke: var(--critical); stroke-width: 1.5; }
+.ch-down { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.ch-up { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2 3; fill: none; }
+.ch-line { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.ch-range { fill-opacity: .28; stroke-width: .5; stroke-opacity: .28; }
+.ch-clip, .ch-fault { fill: var(--ink); }
+.ch-listen { opacity: .3; }
+.ch-apart { fill: var(--critical); opacity: .2; }
+.ch-bad { fill: var(--critical); }
+.ch-got { fill: var(--ink-2); opacity: .75; }
+.ch-curve { fill: none; stroke: var(--ink); stroke-width: 1.75; stroke-linejoin: round; }
+.ch-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; }
+.ch-dim { fill: var(--surface); opacity: .62; pointer-events: none; }
+.ch-cross { stroke: var(--line-strong); stroke-width: 1; }
+.ch-playhead { stroke: var(--ink); stroke-width: 1.5; }
+
+.ch-tip { position: absolute; z-index: 5; pointer-events: none; min-width: 170px; max-width: 100%; box-sizing: border-box; padding: 6px 9px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 4px; }
+.ch-tip[hidden] { display: none; }
+.ch-tiphead { font-weight: 600; margin-bottom: 3px; }
+.ch-tiprow { display: flex; justify-content: space-between; gap: 12px; }
+.ch-tiprow span:first-child { color: var(--ink-2); }
+.ch-tiprow span:last-child { text-align: right; }
+.ch-tipbad { color: var(--critical-ink); font-weight: 600; }
