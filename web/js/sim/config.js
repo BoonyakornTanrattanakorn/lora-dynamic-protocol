@@ -23,7 +23,7 @@ export const DEFAULTS = {
   // protocol
   cycleS: 1, guardS: 0.01, gapS: 0.003,
   upDb: 10, downDb: 6, upCycles: 3, missLimit: 3,
-  rule9: true,                  // false: the ground listens only on the profile it last asked for
+  rule9: false,                 // true: the ground listens on every profile the rocket could be on
   // flight
   ...FLIGHTS['10km'], launchDeg: 85, windMs: 5, padS: 30, tailS: 90,
   // ground station and propagation
@@ -34,7 +34,7 @@ export const DEFAULTS = {
   mode: 'adaptive',             // or a ladder index, for a fixed-SF baseline
 };
 
-// Scripted scenarios: perfect channel, SF7 requested every cycle, then one fault.
+// Scripted scenarios: perfect channel, SF7 requested every cycle, then one fault. `expect` holds with rule 9 on.
 const FORCED = { lossData: 0, lossReport: 0, force: 3 };
 const at = (from, to, inject) => Object.fromEntries(
   Array.from({ length: to - from + 1 }, (_, k) => [from + k, inject]));

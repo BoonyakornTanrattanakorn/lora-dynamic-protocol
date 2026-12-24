@@ -55,11 +55,11 @@ const script = (name, extra = {}) => {
 };
 
 test('scripted scenarios read as expected', () => {
-  for (const name of Object.keys(SCRIPTS)) { script(name); script(name, { rule9: false }); }
-  const lost = script('lost-request');
+  for (const name of Object.keys(SCRIPTS)) { script(name); script(name, { rule9: true }); }
+  const lost = script('lost-request', { rule9: true });
   assert.equal(lost[0], 'The REPORT asking for SF7 was lost on command, so the rocket stays on SF11 (missed REPORT 1 of 3). Next cycle the ground station listens on SF7 and SF11, so it will still hear the rocket.');
   assert.match(script('lost-request', { rule9: false })[0], /listens only on SF7 while the rocket is on SF11/);
-  assert.match(script('lost-confirmation')[1], /confirming SF7.*trial fails.*SF11/);
+  assert.match(script('lost-confirmation', { rule9: true })[1], /confirming SF7.*trial fails.*SF11/);
   assert.ok(script('uplink-dies').some(s => /goes back to HOME \(SF11\)/.test(s)));
   assert.match(script('blackout')[4], /Both sides give up after 3 cycles/);
 });

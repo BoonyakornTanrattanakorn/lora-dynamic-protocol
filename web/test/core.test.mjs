@@ -35,15 +35,16 @@ test('low data rate optimisation switches on only for long symbols', () => {
 
 test('the scripted scenarios follow their expected SFs', () => {
   for (const [name, s] of Object.entries(SCRIPTS)) {
-    const { rows } = runFlight({}, {}, name);
+    const { rows } = runFlight({ rule9: true }, {}, name);
     assert.equal(rows.length, s.cycles);
     assert.deepEqual(rows.slice(0, s.expect.length).map(r => r.sf), s.expect, name);
     assert.ok(rows.every(r => r.inSync), name);
   }
 });
 
-test('without rule 9 a lost request leaves the two ends apart for three cycles', () => {
-  const run = runFlight({ rule9: false }, {}, 'lost-request');
+test('without rule 9, the default, a lost request leaves the two ends apart for three cycles', () => {
+  assert.equal(D.rule9, false);
+  const run = runFlight({}, {}, 'lost-request');
   assert.equal(run.stats.cyclesApart, 3);
 });
 
@@ -73,7 +74,7 @@ test('the ground always listens on the SF the rocket is using (224,000 random cy
 });
 
 test('agreement also holds through the whole simulation', () => {
-  const sim = createSim(), r = rng(7);
+  const sim = createSim({ rule9: true }), r = rng(7);
   for (let i = 0; i < 3000; i++) {
     const [lossData, lossReport] = LOSSES[Math.floor(i / 50) % LOSSES.length];
     const row = sim.step({ lossData, lossReport, force: Math.floor(r() * 4) });
@@ -225,14 +226,14 @@ test('every mode sees the same link and channel in each cycle', () => {
 test('frozen totals for the default flight, seed 1', () => {
   const totals = more => compareModes({ seed: 1, ...more }).map(r => [r.mode, r.packets, r.sent, r.longestBlackoutS, r.switches, r.cyclesApart]);
   assert.deepEqual(totals(), [
-    ['adaptive', 16570, 17055, 90, 2, 0],
+    ['adaptive', 16572, 17055, 90, 2, 0],
     [0, 1484, 1844, 90, 0, 0],
     [1, 5194, 6454, 90, 0, 0],
     [2, 9275, 11525, 90, 0, 0],
     [3, 16695, 20745, 90, 0, 0],
   ]);
   assert.deepEqual(totals({ antennaSwingDb: 0, gsHeightM: 10 }), [      // same gain in all directions, higher ground antenna
-    ['adaptive', 16710, 17055, 3, 2, 0],
+    ['adaptive', 16712, 17055, 3, 2, 0],
     [0, 1629, 1844, 3, 0, 0],
     [1, 5194, 6454, 90, 0, 0],
     [2, 9275, 11525, 90, 0, 0],

@@ -50,9 +50,11 @@ answers with one REPORT that names the SF for the next cycle. HOME is the slowes
 6. One change at a time.
 7. The ground station stays silent if it heard nothing.
 8. After too many cycles without a REPORT the rocket goes HOME. After too many silent cycles the ground station does too.
-9. The ground station listens on every SF the rocket could be on.
+9. Optional, off by default: the ground station listens on every SF the rocket could be on. Without it, it listens only
+   on the SF it last asked for.
 
-Rule 9 is what keeps the two ends together when a REPORT is lost. Turn it off on the page to see what happens without it.
+Without rule 9, a REPORT lost during a change of SF can leave the two ends apart until both fall back to HOME. Rule 9
+prevents that, but the radio then has to scan several SFs, which can cost a packet. Turn it on under Experiments to compare.
 
 ## The model and its limits
 

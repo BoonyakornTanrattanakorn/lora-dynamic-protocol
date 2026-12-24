@@ -86,6 +86,7 @@ test('a randomness level in the URL brings its settings with it', () => {
   assert.equal(decodeHash('randomness=harsh').params.slowSd, RANDOMNESS.harsh.slowSd);
   assert.equal(decodeHash('randomness=harsh&slowSd=1').params.slowSd, 1);
   assert.equal(encodeHash({ params: decodeHash('randomness=off').params }), 'randomness=off');
+  assert.equal(decodeHash('rule9=1').params.rule9, true);
   assert.equal(decodeHash('rule9=0').params.rule9, false);
 });
 

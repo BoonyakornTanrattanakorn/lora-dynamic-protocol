@@ -46,7 +46,7 @@ export const GROUPS = [
     whole('missLimit', 'Missed cycles before HOME', 1, 100, 'cycles',
       'After this many cycles without contact, both ends go back to HOME.'),
     bool('rule9', 'Ground listens on every possible SF (rule 9)',
-      'Turn off to see the two ends lose each other after a lost REPORT.'),
+      'Keeps the two ends together when a REPORT is lost during a switch. The radio must then scan several SFs, which can cost a packet.'),
   ] },
   { id: 'flight', title: 'Flight', fields: [
     num('apogeeM', 'Peak altitude', 100, 50000, 100, 'm', 'The motor is sized to reach this height.'),
