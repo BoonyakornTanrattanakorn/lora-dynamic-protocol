@@ -1,4 +1,4 @@
-// Settings form and the "Break it" panel. Both only report intentions; app.js owns the state.
+// Settings form and the "Lose packets" panel. Both only report intentions; app.js owns the state.
 import { GROUPS, derived } from './params.js';
 import { horizon } from './channel.js';
 
@@ -23,7 +23,7 @@ export const fixButton = (fix, apply) => fix
   ? h('button', { type: 'button', onclick: () => apply(fix.changes) }, fix.label) : null;
 
 // ---- settings ----
-export function createSettings(root, { onChange }) {
+export function createSettings(root, { onChange, tools = {} }) {
   const fields = new Map(), groups = [];
   let timer = 0, pending = {};
   const flush = () => { clearTimeout(timer); const p = pending; pending = {}; if (Object.keys(p).length) onChange(p); };
@@ -95,7 +95,7 @@ export function createSettings(root, { onChange }) {
   for (const g of GROUPS) {
     const main = [], extra = [];
     for (const f of g.fields) {
-      if (f.key === 'randomness') continue;           // chosen at the top of the page
+      if (f.key === 'randomness') continue;           // the level control is passed in as a tool
       const made = field(f);
       fields.set(f.key, made);
       (f.advanced ? extra : main).push(made);
@@ -104,7 +104,7 @@ export function createSettings(root, { onChange }) {
     const more = extra.length ? h('details', { className: 'more' }, h('summary', {}, 'More'),
       h('div', { className: 'fields' }, ...extra.map(x => x.el))) : null;
     const el = h('details', {}, h('summary', {}, g.title, count),
-      h('div', { className: 'body' }, h('div', { className: 'fields' }, ...main.map(x => x.el)), more,
+      h('div', { className: 'body' }, tools[g.id], h('div', { className: 'fields' }, ...main.map(x => x.el)), more,
         g.id === 'flight' || g.id === 'ground' ? facts : null));
     root.append(el);
     groups.push({ id: g.id, el, more, extra, members: [...main, ...extra], count, facts });
@@ -138,6 +138,8 @@ export function createSettings(root, { onChange }) {
         const fresh = [...bad].filter(k => !shown.has(k) && g.members.includes(fields.get(k)));
         if (fresh.length) {
           g.el.open = true;
+          const outer = root.closest('details');
+          if (outer) outer.open = true;
           if (fresh.some(k => g.extra.includes(fields.get(k)))) g.more.open = true;
         }
       }
@@ -162,39 +164,80 @@ export function createSettings(root, { onChange }) {
   };
 }
 
-// ---- break it ----
-export function createFaults(root, { onAdd, onRemove, onClear, onRule9, onLose }) {
-  const jamN = h('input', { type: 'number', min: 1, max: 20, step: 1, value: 5, id: 'jam-n' });
-  const forceSel = h('select', { id: 'force-sf' });
-  const btn = (text, fn, id) => h('button', { type: 'button', id, onclick: fn }, text);
-  const n = () => Math.min(20, Math.max(1, Math.round(+jamN.value) || 1));
-  const buttons = [
-    btn('Lose the REPORT during a switch', onLose, 'lose'),
-    btn('Drop next REPORT', () => onAdd({ dropReport: true }, 1), 'drop-report'),
-    btn('Drop all DATA next cycle', () => onAdd({ dropData: true }, 1), 'drop-data'),
-  ];
-  const jam = btn('Jam', () => { jamN.value = n(); onAdd({ dropData: true, dropReport: true }, n()); }, 'jam');
-  const force = btn('Force a switch', () => onAdd({ force: +forceSel.value }, 1), 'force');
-  const rule9 = h('input', { type: 'checkbox', id: 'rule9', onchange: () => onRule9(rule9.checked) });
-  const message = h('p', { className: 'note', role: 'status', id: 'fault-msg' });
-  const chips = h('ul', { className: 'chips', 'aria-label': 'Your faults' });
-  const clear = btn('Clear faults', onClear, 'clear-faults');
-  root.append(
-    h('h2', { id: 'h-break' }, 'Break it'),
-    h('p', { className: 'note' }, 'Faults hit the cycle after the one on screen. Several on one cycle add up.'),
-    h('div', { className: 'faults' }, ...buttons,
-      h('span', { className: 'inline' }, jam, h('label', { htmlFor: 'jam-n' }, 'for'), jamN, 'cycles'),
-      h('span', { className: 'inline' }, force, h('label', { htmlFor: 'force-sf' }, 'to'), forceSel)),
-    h('p', { className: 'note' }, '“Lose the REPORT during a switch” makes the ground station ask for another SF and then drops that REPORT, so only one side knows about the switch. A forced switch can be refused or ignored: the ground station must hear the rocket to answer, and during a trial only the trial SF or the slower one is possible.'),
-    message,
-    h('label', { className: 'check' }, rule9,
-      h('span', {}, h('strong', {}, 'Rule 9: '), 'the ground station listens on every SF the rocket could be on. ',
-        h('span', { className: 'note' }, 'Turn it off and it listens only on the SF it last asked for: lose a REPORT during a switch and the two stop hearing each other until both fall back to HOME.'))),
-    chips);
+// ---- lose packets ----
+const LOST = [['data', 'DATA from the rocket'], ['report', 'REPORT from the ground station'], ['both', 'Both']];
+const share = v => `${Math.round(v * 100)}%`;
 
-  let ladderKey = '';
+export function createFaults(root, { scripts, onLose, onSwitchLose, onForce, onRemove, onClear, onRule9, onSeek }) {
+  const radios = LOST.map(([value]) => h('input', { type: 'radio', name: 'lose-what', value, checked: value === 'both' }));
+  const how = h('select', { id: 'lose-how' }, ...[0.25, 0.5, 0.75, 1].map(v => h('option', { value: v }, v < 1 ? share(v) : 'All')));
+  how.value = '1';
+  const count = h('input', { type: 'number', min: 1, max: 20, step: 1, value: 5, id: 'lose-n' });
+  const btn = (text, fn, id, className = '') => h('button', { type: 'button', id, className, onclick: fn }, text);
+  const lose = btn('Lose packets', () => onLose(), 'lose-packets', 'primary');
+  const message = h('p', { className: 'note', role: 'status', id: 'fault-msg' });
+
+  const storyHead = h('p', { className: 'note' });
+  const lines = h('ol', { className: 'story', role: 'log', 'aria-label': 'What happened' });
+  const chips = h('ul', { className: 'chips', 'aria-label': 'Your faults' });
+  const clear = btn('Clear all', onClear, 'clear-faults');
+
+  const switchLose = btn('Lose the REPORT during a switch', onSwitchLose, 'lose');
+  const forceSel = h('select', { id: 'force-sf' });
+  const force = btn('Force a switch', () => onForce(+forceSel.value), 'force');
+  const rule9 = h('input', { type: 'checkbox', id: 'rule9', onchange: () => onRule9(rule9.checked) });
+
+  root.append(
+    h('h2', { id: 'h-break' }, 'Lose packets'),
+    h('p', { className: 'note' }, 'Make packets disappear on purpose, then watch the two sides find each other again.'),
+    h('div', { className: 'lose' },
+      h('fieldset', {}, h('legend', {}, 'What gets lost'),
+        ...radios.map((r, i) => h('label', {}, r, LOST[i][1]))),
+      h('label', { className: 'inline', title: 'Below All, each packet is lost with this chance.' }, 'How many', how),
+      h('span', { className: 'inline' }, h('label', { htmlFor: 'lose-n' }, 'For'), count, 'cycles'),
+      lose),
+    message,
+    h('div', { id: 'recovery' }, h('h3', {}, 'What happened'), storyHead, lines),
+    chips,
+    h('details', { id: 'more-faults' }, h('summary', {}, 'More experiments'),
+      h('div', { className: 'body' },
+        h('div', { className: 'faults' }, switchLose,
+          h('span', { className: 'inline' }, force, h('label', { htmlFor: 'force-sf' }, 'to'), forceSel)),
+        h('p', { className: 'note' }, 'Losing the REPORT during a switch means the ground station asks for another SF and only one side knows about it. A forced switch can be refused: the ground station must hear the rocket to answer.'),
+        h('label', { className: 'check' }, rule9,
+          h('span', {}, h('strong', {}, 'Rule 9: '), 'the ground station listens on every SF the rocket could be on. ',
+            h('span', { className: 'note' }, 'Turn it off and it listens only on the SF it last asked for. Lose a REPORT during a switch and the two stop hearing each other until both fall back to HOME, the slowest SF.'))),
+        h('h3', { id: 'lbl-script' }, 'Scripted examples'),
+        h('p', { className: 'note' }, 'Forced switches on a perfect channel, 12 cycles.'),
+        h('div', { className: 'seg', id: 'scripts', role: 'group', 'aria-labelledby': 'lbl-script' }, ...scripts))));
+
+  let ladderKey = '', storyKey = '', current = null;
   return {
     say: text => message.textContent = text,
+    // What the panel is set to lose: the inject for one cycle and the number of cycles.
+    choice() {
+      const what = radios.find(r => r.checked).value, value = how.value === '1' ? true : +how.value;
+      const n = Math.min(20, Math.max(1, Math.round(+count.value) || 1));
+      count.value = n;
+      return { inject: { ...(what !== 'report' && { dropData: value }), ...(what !== 'data' && { dropReport: value }) }, n };
+    },
+    // Lines are only appended while they stay the same, so buttons keep focus and stay clickable.
+    story(head, steps, cycle) {
+      if (storyHead.textContent !== head) storyHead.textContent = head;
+      const keys = steps.map(s => `${s.cycle} ${s.kind} ${s.text}`), key = keys.join('\n');
+      if (key !== storyKey) {
+        if (!storyKey || !key.startsWith(`${storyKey}\n`)) lines.replaceChildren();
+        lines.append(...steps.slice(lines.children.length).map(s => h('li', { className: s.kind },
+          h('button', { type: 'button', onclick: () => onSeek(s.cycle) },
+            h('span', { className: 'at' }, `Cycle ${s.cycle}`), h('span', {}, s.text)))));
+        storyKey = key;
+        current = null;
+      }
+      if (current !== cycle) {
+        current = cycle;
+        steps.forEach((s, i) => lines.children[i].firstChild.toggleAttribute('aria-current', s.cycle === cycle));
+      }
+    },
     update({ faults, cycle, c, disabled }) {
       const key = c.ladder.join();
       if (key !== ladderKey) {
@@ -202,12 +245,12 @@ export function createFaults(root, { onAdd, onRemove, onClear, onRule9, onLose }
         forceSel.replaceChildren(...c.ladder.map((sf, i) => h('option', { value: i }, `SF${sf}`)));
         forceSel.value = String(c.ladder.length - 1);
       }
-      for (const el of [...buttons, jam, force, rule9]) el.disabled = disabled;
+      for (const el of [lose, switchLose, force, rule9]) el.disabled = disabled;
       rule9.checked = c.rule9 !== false;
       this.chips(faults, cycle, c);
     },
     chips(faults, cycle, c) {
-      // Neighbouring cycles with the same fault (a jam) share one chip.
+      // Neighbouring cycles with the same fault share one chip.
       const groups = [];
       for (const at of Object.keys(faults).map(Number).sort((a, b) => a - b)) {
         const last = groups.at(-1), same = JSON.stringify(faults[at]);
@@ -217,18 +260,20 @@ export function createFaults(root, { onAdd, onRemove, onClear, onRule9, onLose }
       const sig = JSON.stringify([groups, groups.map(g => g.to <= cycle), c.ladder, c.cycleS]);
       if (sig === chips.dataset.sig) return;
       chips.dataset.sig = sig;
-      const what = f => [
-        f.dropData && f.dropReport ? 'jammed' : f.dropReport ? 'REPORT dropped' : f.dropData ? 'DATA dropped' : null,
-        f.force !== undefined && `SF${c.ladder[f.force]} forced`,
+      const lost = (v, name) => v === true ? `${name} lost` : `${share(v)} of ${name}${name === 'REPORT' ? 's' : ''} lost`;
+      const what = ({ dropData: d, dropReport: r, force: f }) => [
+        d && r === d ? d === true ? 'all packets lost' : `${share(d)} of DATA and REPORTs lost`
+          : [d && lost(d, 'DATA'), r && lost(r, 'REPORT')].filter(Boolean).join(', '),
+        f !== undefined && `SF${c.ladder[f]} forced`,
       ].filter(Boolean).join(', ');
       const t = at => fmt(at * c.cycleS, c.cycleS % 1 ? 1 : 0);
+      chips.hidden = !groups.length;
       chips.replaceChildren(...groups.map(g => {
         const where = g.from === g.to ? `Cycle ${g.from} (${t(g.from)} s)` : `Cycles ${g.from}–${g.to} (${t(g.from)}–${t(g.to)} s)`;
         const text = `${where}: ${what(g.inject)}`;
         return h('li', { className: g.to <= cycle ? 'used' : '' }, text,
           h('button', { type: 'button', 'aria-label': `Remove ${text}`, onclick: () => onRemove(g.from, g.to) }, '×'));
-      }), groups.length ? h('li', { style: 'border:0;padding:0' }, clear) : h('span', { className: 'note' }, 'No faults added.'));
-      clear.style.fontSize = '.85rem';
+      }), h('li', { className: 'bare' }, clear));
     },
   };
 }

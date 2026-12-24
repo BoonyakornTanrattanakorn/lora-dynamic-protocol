@@ -62,14 +62,17 @@ export function flyTrack(c) {
 }
 
 // Rocket state t seconds after the simulation starts. x = metres downrange of the pad.
+// axis = where the nose points, as [downrange, up]: along the path while climbing, upright under a parachute.
 export function flightAt(track, t, c) {
   const u = t - c.padS;
-  if (u <= 0) return { phase: 'pad', x: 0, h: 0, v: 0, antM: c.padAntM };
-  if (u >= track.landT) return { phase: 'landed', x: track.landX, h: 0, v: 0, antM: c.landedAntM };
+  if (u <= 0) return { phase: 'pad', x: 0, h: 0, v: 0, antM: c.padAntM,
+    axis: [Math.cos(c.launchDeg * Math.PI / 180), Math.sin(c.launchDeg * Math.PI / 180)] };
+  if (u >= track.landT) return { phase: 'landed', x: track.landX, h: 0, v: 0, antM: c.landedAntM, axis: null };
   let lo = 0, hi = track.T.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (track.T[m] <= u) lo = m; else hi = m; }
   const w = Math.min(1, Math.max(0, (u - track.T[lo]) / (track.T[hi] - track.T[lo] || 1)));
   const mix = a => a[lo] + w * (a[hi] - a[lo]), h = mix(track.H);
-  return { phase: u < track.apogeeT ? 'ascent' : 'descent', x: mix(track.X), h, v: mix(track.V),
+  const climbing = u < track.apogeeT, dx = track.X[hi] - track.X[lo], dh = track.H[hi] - track.H[lo], step = Math.hypot(dx, dh);
+  return { phase: climbing ? 'ascent' : 'descent', axis: climbing && step ? [dx / step, dh / step] : [0, 1], x: mix(track.X), h, v: mix(track.V),
            antM: Math.max(c.landedAntM, h) };    // antenna height above ground
 }

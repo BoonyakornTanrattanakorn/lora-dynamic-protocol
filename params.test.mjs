@@ -52,6 +52,15 @@ test('a readable hash round trips exactly', () => {
   roundTrip(state);
 });
 
+test('commanded losses travel as percentages', () => {
+  const hash = 'faults=12:r,13:d50,14:r25d25f0';
+  const { faults } = decodeHash(hash);
+  assert.deepEqual(faults, { 12: { dropReport: true }, 13: { dropData: 0.5 }, 14: { dropReport: 0.25, dropData: 0.25, force: 0 } });
+  assert.equal(encodeHash({ faults }), hash);
+  assert.deepEqual(decodeHash('faults=1:r0,2:d100,3:d5x,4:r05,5:d-5,6:r2.5,7:25,8:dr,9:rd99').faults,
+    { 9: { dropReport: true, dropData: 0.99 } });
+});
+
 test('random settings round trip', () => {
   const r = rng(11), pick = a => a[Math.floor(r() * a.length)];
   for (let n = 0; n < 500; n++) {
@@ -66,7 +75,8 @@ test('random settings round trip', () => {
     }
     const faults = {};
     for (let i = 0; i < 5; i++) faults[Math.floor(r() * 5000)] =
-      pick([{ dropReport: true }, { dropData: true }, { force: 1 }, { dropData: true, force: 0 }]);
+      pick([{ dropReport: true }, { dropData: true }, { force: 1 }, { dropData: true, force: 0 },
+      { dropData: 0.25 }, { dropReport: 0.5, dropData: 0.75, force: 1 }, { dropReport: 0.01 }]);
     roundTrip({ params, faults, script: pick([null, ...Object.keys(SCRIPTS)]) });
   }
   roundTrip({ params: { ...D, antennaGainDb: 1e-7, randomness: 'custom' }, faults: {}, script: null });

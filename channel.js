@@ -34,6 +34,14 @@ export function curvatureLoss(d, h1, h2, f) {
 export const reflectionLoss = (d, h1, h2, f) => Math.max(0,
   40 * Math.log10(d) - 20 * Math.log10(h1 * h2) - freeSpaceLoss(Math.hypot(d, h1 - h2) / 1000, f));
 
+// Gain of one monopole in dB, from the cosine of the angle between the antenna and the other end:
+// +peak side-on, -peak end-on, and the quarter-wave pattern in between.
+export function monopoleGain(cos, peak) {
+  const sin2 = 1 - cos * cos, f2 = sin2 > 1e-9 ? Math.cos(Math.PI / 2 * cos) ** 2 / sin2 : 0;
+  const best = 10 ** (peak / 10), worst = 1 / best;
+  return 10 * Math.log10(worst + (best - worst) * f2);
+}
+
 // Average link for a flight state from flightAt(). All losses are positive dB.
 export function meanLink(state, c) {
   const d = Math.max(1, Math.abs(c.padDistM + state.x)), h1 = c.gsHeightM, h2 = state.antM;
@@ -42,10 +50,14 @@ export function meanLink(state, c) {
   const reflect = reflectionLoss(d, h1, h2, c.freqMHz);
   const curve = c.curvature ? curvatureLoss(d, h1, h2, c.freqMHz) : 0;
   const ground = Math.max(reflect, curve);       // both describe the same ground, so never add them
+  // The ground antenna stands upright. How a landed rocket lies is unknown: landedLossDb covers that.
+  const up = h2 - h1, away = c.padDistM + state.x, line = Math.hypot(away, up) || 1, peak = c.antennaSwingDb / 2;
+  const antGround = monopoleGain(up / line, peak);
+  const antRocket = state.axis ? monopoleGain((state.axis[0] * away + state.axis[1] * up) / line, peak) : 0;
   const landed = state.phase === 'landed' ? c.landedLossDb : 0;
-  return { d, slant, fspl, ground, landed, horizonM: c.curvature ? horizon(h1, h2) : Infinity,
+  return { d, slant, fspl, ground, landed, antGround, antRocket, horizonM: c.curvature ? horizon(h1, h2) : Infinity,
            beyondHorizon: c.curvature && d > horizon(h1, h2),
-           meanDbm: c.txDbm + c.antennaGainDb - fspl - ground - landed };
+           meanDbm: c.txDbm + c.antennaGainDb + antGround + antRocket - fspl - ground - landed };
 }
 
 // Random channel state for each cycle. Slow fading is a first-order process with memory slowTau.

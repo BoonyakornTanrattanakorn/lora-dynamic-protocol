@@ -4,13 +4,18 @@ import { sensitivity } from './protocol.js';
 import { explain } from './explain.js';
 
 // Canvas rows, CSS px from the top.
-const H = 260, HEAD = 15, TAG = 31, ROCKET = 47, SENT = 63, BASE = 108, FULL = 36, GAP = 132,
-  GROUND = 160, CHIPS = 167, RBASE = 214, RFULL = 24, STATUS = 230;
+const H = 272, HEAD = 15, TAG = 31, ROCKET = 47, SENT = 63, BASE = 108, FULL = 36, GAP = 132,
+  GROUND = 160, CHIPS = 167, RBASE = 214, RFULL = 24, STATUS = 228;
 const SLIDE = 0.15;                              // share of a cycle spent scrolling to the next
 const RESULT = {
   ok: 'arrived', lost: 'lost', scan: 'missed while the ground station was scanning several SFs',
   'wrong-sf': 'not heard, the ground station was not listening on this SF',
+  cut: 'lost on command',
 };
+// What became of each packet as drawn: 'cut' marks the ones a loss command killed.
+const dataResult = (row, i) => row.dropped?.[i] ? 'cut' : row.packets[i];
+const reportResult = row => row.reportDropped ? 'cut' : row.report;
+const percent = f => f === true || f === 1 ? '' : `${Math.round(f * 100)}% `;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const tPlus = (row, c) => {
   const s = +(row.t - c.padS).toFixed(1);
@@ -88,16 +93,25 @@ export function createTimeline(el, { onSelect } = {}) {
       ctx.restore();
       ctx.strokeStyle = color; ctx.lineWidth = 1;
       ctx.strokeRect(x0 + 0.5, base - height + 0.5, w - 1, height - 1);
+    } else if (result === 'cut') {               // killed on command: a red dashed ghost, crossed out
+      const height = Math.min(full, 24);
+      if (w < 9) { ctx.fillStyle = colors.critical; ctx.fillRect(x0, base - 9, w, 9); return; }
+      ctx.strokeStyle = colors.critical; ctx.setLineDash([3, 2]);
+      ctx.strokeRect(x0 + 0.5, base - height + 0.5, w - 1, height - 1);
+      ctx.setLineDash([]);
+      const r = Math.min(5, w / 2 - 1.5);
+      cross(x0 + w / 2, base - height / 2, r, 'critical', 2);
     } else {                                     // wrong-sf: hangs below the baseline, struck through
       ctx.strokeRect(x0 + 0.5, base + 2.5, w - 1, 9);
       line(x0 - 1, base + 7, x0 + w + 1, base + 7, color, 1);
     }
   }
 
-  function chips(row, c, x, cw) {
+  function chips(row, c, x, cw, named) {
     const many = row.listen.length > 1;
     let cx = x + 6;
-    if (row.listen.length < 3 || cw > 200) {
+    // One SF needs no words except in the first column; scanning several is always spelled out.
+    if (many ? row.listen.length < 3 || cw > 200 : named) {
       const label = many ? 'Scans' : 'Listens';
       text(label, cx, CHIPS + 13, { color: many ? 'ink' : 'ink-2', bold: many });
       font(12, many);
@@ -133,8 +147,7 @@ export function createTimeline(el, { onSelect } = {}) {
       ctx.restore();
     }
     line(x + 0.5, 0, x + 0.5, H, 'line');
-    text(`Cycle ${row.cycle}`, x + 6, HEAD + 1, { bold: true });
-    text(tPlus(row, c), x + cw - 6, HEAD + 1, { color: 'ink-2', align: 'right' });
+    text(`Cycle ${row.cycle}`, x + 6, HEAD + 1, { color: 'ink-2' });
     let tx = x + 6;
     if (!row.header.confirmed) {
       text('Trial', tx, TAG + 1, { bold: true });
@@ -145,19 +158,21 @@ export function createTimeline(el, { onSelect } = {}) {
     ctx.fillStyle = color;
     ctx.fillRect(x + 6, SENT - 9, 9, 9);
     const got = done ? `, ${row.received} of ${row.packets.length} arrived` : ' sending';
-    text(`SF${row.sf}${got}`, x + 19, SENT, { max: cw - 24 });
+    // A normal result is quiet; one with losses stands out.
+    const quiet = done && row.received === row.packets.length;
+    text(`SF${row.sf}${got}`, x + 19, SENT, { max: cw - 24, color: quiet ? 'ink-2' : 'ink', bold: done && !quiet });
 
     line(x, BASE + 0.5, x + cw, BASE + 0.5, 'line-strong');
-    row.packets.forEach((result, i) => {
+    row.packets.forEach((_, i) => {
       const at = L.starts[i];
       if (shown <= at) return;
       const whole = shown >= at + L.dataS;
       // A packet still on air has no result yet.
-      packet(whole ? result : 'ok', x + at * scale, Math.min(L.dataS, shown - at) * scale, BASE, FULL, color, true,
+      packet(whole ? dataResult(row, i) : 'ok', x + at * scale, Math.min(L.dataS, shown - at) * scale, BASE, FULL, color, true,
         Math.min(2.5, (L.dataS + c.gapS) * scale));      // never overlap a neighbour when packets are dense
     });
 
-    chips(row, c, x, cw);
+    chips(row, c, x, cw, k === geom.first);
     line(x, RBASE + 0.5, x + cw, RBASE + 0.5, 'line-strong');
 
     const rx = x + L.reportAt * scale, rw = L.reportS * scale;
@@ -170,7 +185,7 @@ export function createTimeline(el, { onSelect } = {}) {
       ctx.setLineDash([]);
       if (c.mode === 'adaptive') label('no REPORT sent', { color: 'ink-2' });
     } else if (reportOn) {
-      const sent = done ? row.report : 'ok';
+      const sent = done ? reportResult(row) : 'ok';
       packet(sent, rx, Math.max(3, Math.min(L.reportS, shown - L.reportAt) * scale), RBASE, RFULL, color, false);
       if (!done) return;
       const asks = `SF${c.ladder[row.request]}`, change = row.request !== row.p;
@@ -179,7 +194,8 @@ export function createTimeline(el, { onSelect } = {}) {
         line(ax, bottom, ax, BASE + 8, 'ink', change ? 2 : 1);
         ctx.fillStyle = colors.ink;
         ctx.beginPath(); ctx.moveTo(ax, BASE + 3); ctx.lineTo(ax - 4.5, BASE + 12); ctx.lineTo(ax + 4.5, BASE + 12); ctx.fill();
-        label(change ? `REPORT: go ${asks}` : `REPORT: keep ${asks}`, { color: change ? 'ink' : 'ink-2', bold: change });
+        const keep = k === geom.first ? `REPORT: keep ${asks}` : `keep ${asks}`;
+        label(change ? `REPORT: go ${asks}` : keep, { color: change ? 'ink' : 'ink-2', bold: change });
       } else {
         line(ax, bottom, ax, GAP + 6, 'critical', 2, [4, 3]);
         cross(ax, GAP, 5.5, 'critical', 3);
@@ -194,15 +210,15 @@ export function createTimeline(el, { onSelect } = {}) {
     const has = e => row.events.includes(e), forced = faults?.[k]?.force;
     const items = [];
     if (!row.inSync) items.push(['Not hearing each other', { color: 'critical-ink', bold: true }]);
-    const fault = [row.inject.dropData && 'DATA blocked', row.inject.dropReport && 'REPORT dropped',
-      forced !== undefined && forced !== null && `asks SF${c.ladder[forced]}`].filter(Boolean);
-    for (const f of fault) items.push([`Fault: ${f}`, { bold: true }]);
+    if (row.dropped?.some(Boolean)) items.push([`${percent(row.inject.dropData)}DATA lost on command`, { bold: true }]);
+    if (row.reportDropped) items.push(['REPORT lost on command', { bold: true }]);
+    if (forced !== undefined && forced !== null) items.push([`Fault: asks SF${c.ladder[forced]}`, { bold: true }]);
     if (has('rocket-home') && has('ground-home')) items.push(['Both back to HOME', { bold: true }]);
     else if (has('rocket-home')) items.push(['Rocket back to HOME', { bold: true }]);
     else if (has('ground-home')) items.push(['Ground back to HOME', { bold: true }]);
     if (has('trial-failed')) items.push(['Trial failed', { color: 'critical-ink' }]);
     if (has('trial-rejected')) items.push(['Trial rejected', {}]);
-    items.slice(0, 3).forEach(([s, o], i) => text(s, x + 6, STATUS + i * 14, { max: cw - 10, ...o }));
+    items.slice(0, 4).forEach(([s, o], i) => text(s, x + 6, STATUS + i * 13, { max: cw - 10, ...o }));
   }
 
   // While there is still room on the right (the start of a run), say what both sides do next.
@@ -213,7 +229,7 @@ export function createTimeline(el, { onSelect } = {}) {
     ctx.fillStyle = colors[`sf${c.ladder[row.next]}`];
     ctx.fillRect(x + 6, SENT - 9, 9, 9);
     text(`SF${c.ladder[row.next]}`, x + 19, SENT);
-    chips({ listen: row.nextListen, p: row.next }, c, x, geom.cw);
+    chips({ listen: row.nextListen, p: row.next }, c, x, geom.cw, false);
     ctx.restore();
   }
 
@@ -267,12 +283,19 @@ export function createTimeline(el, { onSelect } = {}) {
     const glyph = body => `<svg viewBox="0 0 12 22" width="15" height="27" aria-hidden="true">${body}</svg>`;
     const line = 'stroke="currentColor" fill="none"';
     const base = `<path d="M0 16.5H12" ${line} opacity=".5"/>`;
+    // Only the shapes this run actually draws, from the whole run so nothing moves during playback.
+    const seen = new Set(['ok']);
+    for (const row of view.run.rows) {
+      row.packets.forEach((_, i) => seen.add(dataResult(row, i)));
+      if (row.report !== 'none') seen.add(reportResult(row));
+    }
     const items = [
-      ['arrived', `<rect x="2" y="0" width="8" height="16" fill="currentColor"/>`],
-      ['lost', `<rect x="2.5" y="10.5" width="7" height="6" ${line}/>`],
-      ['missed while scanning', `<rect x="2.5" y="8.5" width="7" height="8" ${line}/><path d="M2.5 14l7-5M4 16.5l5.5-4" ${line}/>`],
-      ['wrong SF', `<rect x="2.5" y="17.5" width="7" height="4" ${line}/><path d="M0 19.5h12" ${line}/>`],
-    ].map(([name, body]) => `<li>${glyph(base + body)}${name}</li>`);
+      ['ok', 'arrived', `<rect x="2" y="0" width="8" height="16" fill="currentColor"/>`],
+      ['lost', 'lost', `<rect x="2.5" y="10.5" width="7" height="6" ${line}/>`],
+      ['cut', 'lost on command', `<g style="color:var(--critical)"><rect x="1" y="1.5" width="10" height="15" ${line} stroke-dasharray="3 2"/><path d="M3 6l6 6m0-6l-6 6" ${line} stroke-width="1.8"/></g>`],
+      ['scan', 'missed while scanning', `<rect x="2.5" y="8.5" width="7" height="8" ${line}/><path d="M2.5 14l7-5M4 16.5l5.5-4" ${line}/>`],
+      ['wrong-sf', 'wrong SF', `<rect x="2.5" y="17.5" width="7" height="4" ${line}/><path d="M0 19.5h12" ${line}/>`],
+    ].filter(([result]) => seen.has(result)).map(([, name, body]) => `<li>${glyph(base + body)}${name}</li>`);
     const sfs = view.run.c.ladder.map((sf, i) =>
       `<li><i class="tl-swatch" style="background:var(--sf${sf})"></i>SF${sf}${i ? '' : ' (HOME)'}</li>`);
     legend.innerHTML = `<ul aria-label="Packet results">${items.join('')}</ul><ul aria-label="SF colours">${sfs.join('')}</ul>`;
@@ -338,7 +361,9 @@ function tables(row, c) {
   const l = row.link, sf = `SF${row.sf}`, sens = sensitivity(row.sf, c);
   const data = [
     ['TX power', c.txDbm, 'dBm', true],
-    ['Antenna gain', c.antennaGainDb, 'dB'],
+    ['Rocket antenna', l.antRocket, 'dB'],
+    ['Ground antenna', l.antGround, 'dB'],
+    ['Extra antenna gain', c.antennaGainDb, 'dB'],
     ['Free-space loss', -l.fspl, 'dB', true],
     ['Ground and curvature loss', -l.ground, 'dB'],
     ['Landed loss', -l.landed, 'dB'],
@@ -369,7 +394,7 @@ function facts(row, c) {
     ['Profile', chip(row.header.p)],
     ['Previous SF', chip(row.header.prev)],
     ['Confirmed', row.header.confirmed ? 'yes' : 'no, this is a trial'],
-    ['Missed REPORTs before this', `${row.header.miss} of ${c.missLimit}`],
+    ['Missed REPORTs before this', `${row.header.miss} (limit ${c.missLimit})`],
   ]) + list('Ground station', [
     ['Listens on', row.listen.map(chip).join(' ')],
     ['DATA heard', `${row.received} of ${row.packets.length}`],
@@ -385,12 +410,14 @@ function facts(row, c) {
 export function createDetail(el) {
   el.classList.add('tl-detail');
   el.innerHTML = `<h3 class="tl-head"></h3><p class="tl-explain"></p>
-    <div class="tl-plot" tabindex="0" role="group" aria-label="Packets in this cycle. Left and right arrows step through them."></div>
-    <p class="tl-readout" aria-live="polite"></p><p class="tl-note"></p><div class="tl-facts"></div><div class="tl-tables"></div>`;
+    <details class="tl-inside" id="inside"><summary>Look inside this cycle</summary><div class="tl-plot" tabindex="0" role="group" aria-label="Packets in this cycle. Left and right arrows step through them."></div>
+    <p class="tl-readout" aria-live="polite"></p><p class="tl-note"></p><div class="tl-facts"></div><div class="tl-tables"></div></details>`;
   const $ = s => el.querySelector(s);
   const head = $('.tl-head'), why = $('.tl-explain'), plot = $('.tl-plot'), readout = $('.tl-readout'), note = $('.tl-note');
   const HINT = 'Point at or tap a packet to see what happened to it.';
+  const inside = $('.tl-inside');
   let view = null, key = '', lastRun = null, items = [], cursor = -1, built = 0;
+  let headKey = '', headRun = null, headAt = 0;
 
   function svg(row, c, width) {
     const L = cycleLayout(row.sf, c), W = Math.max(240, width), sx = t => t / c.cycleS * (W - 2) + 1;
@@ -401,6 +428,12 @@ export function createDetail(el) {
       if (result === 'ok') return rect(x, base - full, w, full, `fill="${color}"`);
       if (result === 'lost') return rect(x + 0.5, base - 12, w - 1, 11.5, edge)
         + (mark && w >= 9 ? `<path class="tl-x" d="M${x + w / 2 - 4} ${base - 24}l8 8m0-8l-8 8"/>` : '');
+      if (result === 'cut') {
+        if (w < 9) return rect(x, base - 12, w, 12, 'fill="var(--critical)"');
+        const r = Math.min(6, w / 2 - 1.5), cy = base - full / 2;
+        return rect(x + 0.5, base - full, w - 1, full - 0.5, 'class="tl-cut"')
+          + `<path class="tl-x tl-big" d="M${x + w / 2 - r} ${cy - r}l${2 * r} ${2 * r}m0 ${-2 * r}l${-2 * r} ${2 * r}"/>`;
+      }
       if (result === 'scan') return rect(x, base - full / 2, w, full / 2, `fill="url(#tl-hatch-${row.sf})" stroke="${color}"`);
       return rect(x + 0.5, base + 3, w - 1, 11, edge) + `<path d="M${x - 1} ${base + 8.5}h${w + 2}" stroke="${color}"/>`;
     };
@@ -409,8 +442,8 @@ export function createDetail(el) {
       out.push(shape(result, x, w, base, full, base === 70));
       hits.push({ x, w, base, full, label });
     };
-    row.packets.forEach((result, i) => {
-      const at = L.starts[i], words = result === 'lost' && row.inject.dropData ? 'lost, blocked by a fault' : RESULT[result];
+    row.packets.forEach((_, i) => {
+      const at = L.starts[i], result = dataResult(row, i), words = RESULT[result];
       add(result, at, L.dataS, 70, 48,
         `DATA ${i + 1} of ${row.packets.length}, SF${row.sf}, ${Math.round(at * 1000)}–${Math.round((at + L.dataS) * 1000)} ms: ${words}.`, 2);
     });
@@ -425,8 +458,8 @@ export function createDetail(el) {
       if (c.mode === 'adaptive') out.push(`<text class="tl-dim" x="${W - 4}" y="96" text-anchor="end">no REPORT sent</text>`);
     } else {
       const ok = row.report === 'ok';
-      add(row.report, L.reportAt, L.reportS, 144, 34,
-        `REPORT, SF${row.sf}, ${when}, asks for ${asks}: ${ok ? 'arrived' : row.inject.dropReport ? 'lost, dropped by a fault' : 'lost'}.`, 4);
+      add(reportResult(row), L.reportAt, L.reportS, 144, 34,
+        `REPORT, SF${row.sf}, ${when}, asks for ${asks}: ${RESULT[reportResult(row)]}.`, 4);
       out.push(ok
         ? `<path class="tl-arrow" d="M${ax} 107V84"/><path class="tl-tip" d="M${ax} 76l-5 9h10z"/>`
         : `<path class="tl-arrow tl-gone" d="M${ax} 128V100"/><path class="tl-x tl-big" d="M${ax - 6} 85l12 12m0-12l-12 12"/>`);
@@ -474,17 +507,22 @@ export function createDetail(el) {
 
   function render(next) {
     view = next;
-    const { run, selected, playing, detailed } = view, row = run.rows[selected], width = plot.clientWidth;
+    const { run, selected, playing, detailed } = view, row = run.rows[selected];
     if (!row) return;
-    const now = `${selected},${width}`;
-    if (run === lastRun && now === key) return;
-    // At high speed the cycle changes every frame; rebuilding that often helps nobody.
-    if (playing && !detailed && run === lastRun && performance.now() - built < 250) return;
-    lastRun = run; key = now; built = performance.now(); cursor = -1;
     const c = run.c;
-    const phase = { pad: 'on the pad', ascent: 'climbing', descent: 'descending', landed: 'landed' }[row.phase];
-    head.textContent = `Cycle ${row.cycle}, ${tPlus(row, c)}, ${phase}`;
-    why.textContent = explain(row, c);
+    // At high speed the cycle changes every frame; rebuilding that often helps nobody.
+    const hurried = since => playing && !detailed && performance.now() - since < 250;
+    if ((run !== headRun || headKey !== String(selected)) && !(run === headRun && hurried(headAt))) {
+      headRun = run; headKey = String(selected); headAt = performance.now();
+      const phase = { pad: 'on the pad', ascent: 'climbing', descent: 'descending', landed: 'landed' }[row.phase];
+      head.textContent = `Cycle ${row.cycle}, ${tPlus(row, c)}, ${phase}`;
+      why.textContent = explain(row, c);
+    }
+    if (!inside.open) return;                        // nothing to draw, and no width to draw it at
+    const width = plot.clientWidth, now = `${selected},${width}`;
+    if (run === lastRun && now === key) return;
+    if (run === lastRun && hurried(built)) return;
+    lastRun = run; key = now; built = performance.now(); cursor = -1;
     plot.innerHTML = svg(row, c, width);
     readout.textContent = HINT;
     note.textContent = row.link.beyondHorizon ? 'The rocket is beyond the horizon, so the Earth itself blocks part of the signal.' : '';
@@ -492,6 +530,7 @@ export function createDetail(el) {
     $('.tl-facts').innerHTML = facts(row, c);
     $('.tl-tables').innerHTML = tables(row, c);
   }
+  inside.addEventListener('toggle', () => { if (view) render(view); });
   new ResizeObserver(() => { if (view && !key.endsWith(`,${plot.clientWidth}`)) render(view); }).observe(plot);
   return { render };
 }

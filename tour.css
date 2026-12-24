@@ -1,0 +1,16 @@
+/* tour.css: the guided tour (tour.js). Colours come from tokens.css; the shade is plain black in both themes. */
+.tour-shade { position: fixed; z-index: 1000; background: rgb(0 0 0 / .55); }
+.tour-ring { position: fixed; z-index: 1000; pointer-events: none; outline: 2px solid var(--focus); }
+.tour-pop { position: fixed; z-index: 1001; width: 360px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto;
+  padding: 12px 14px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-top: 3px solid var(--ink);
+  border-radius: 3px; box-shadow: 0 4px 24px rgb(0 0 0 / .3); }
+.tour-pop.tour-phone { width: calc(100vw - 16px); }
+.tour-pop:focus { outline: none; }
+.tour-title { margin: 0 0 4px; font-size: 1.05rem; }
+.tour-text { margin: 0; }
+.tour-action { margin-top: 10px; }
+.tour-foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.tour-count { margin-right: auto; color: var(--ink-2); font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tour-pop button.tour-skip { border-color: transparent; color: var(--ink-2); }
+.tour-pop button.primary.tour-action { display: block; }
+.tour-room { height: 80vh; }

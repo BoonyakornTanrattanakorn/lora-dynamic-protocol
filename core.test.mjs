@@ -5,7 +5,7 @@ import { DEFAULTS, RANDOMNESS, FLIGHTS, SCRIPTS } from './config.js';
 import { airtime, sensitivity, packetsPerCycle, ldroOn, Rocket, Ground } from './protocol.js';
 import { rng } from './random.js';
 import { atmosphere, flyTrack, flightAt } from './flight.js';
-import { freeSpaceLoss, horizon, curvatureLoss, reflectionLoss, meanLink } from './channel.js';
+import { freeSpaceLoss, horizon, curvatureLoss, reflectionLoss, meanLink, monopoleGain } from './channel.js';
 import { createSim, runFlight, compareModes, getTrack } from './sim.js';
 
 const D = DEFAULTS;
@@ -173,6 +173,25 @@ test('a higher ground antenna helps after landing, and a flat Earth has no horiz
   assert.ok(flat.ground < round.ground);
 });
 
+test('two monopoles give +6 dB side-on, -6 dB end-on, and never more', () => {
+  near(monopoleGain(0, 3), 3, 1e-9);
+  near(monopoleGain(1, 3), -3, 1e-9);
+  near(monopoleGain(-1, 3), -3, 1e-9);
+  near(10 * Math.log10((10 ** (monopoleGain(Math.SQRT1_2, 3) / 10) - 10 ** -0.3) / (10 ** 0.3 - 10 ** -0.3)), -4.0, 0.05); // textbook pattern at 45 degrees
+  for (let x = -1; x < 1; x += 0.01) assert.ok(monopoleGain(x, 3) <= 3 && monopoleGain(x, 3) >= -3 - 1e-9);
+  const total = (state, c = D) => { const l = meanLink(state, c); return l.antRocket + l.antGround; };
+  const side = { phase: 'descent', x: 9500, h: 10, antM: 10, axis: [0, 1] }, over = { phase: 'ascent', x: -500, h: 5000, antM: 5000, axis: [0, 1] };
+  near(total(side), 6, 1e-6, 'side-on');
+  near(total(over), -6, 1e-6, 'overhead');
+  near(total({ ...over, axis: [1, 0] }), 0, 1e-6, 'overhead, but flying level');
+  near(meanLink(side, D).meanDbm - meanLink(side, { ...D, antennaSwingDb: 0 }).meanDbm, 6, 1e-6);
+  assert.equal(total(over, { ...D, antennaSwingDb: 0 }), 0);
+  for (const r of runFlight().rows) {
+    assert.ok(Math.abs(r.link.antRocket + r.link.antGround) <= 6 + 1e-9, `cycle ${r.cycle}`);
+    if (r.phase === 'landed') assert.equal(r.link.antRocket, 0);
+  }
+});
+
 const off = { ...RANDOMNESS.off, randomness: 'off' };
 
 test('the same seed always gives the same flight', () => {
@@ -204,12 +223,47 @@ test('every mode sees the same link and channel in each cycle', () => {
 
 // Regression only: these are what the code gives today. Re-read them after a deliberate model change.
 test('frozen totals for the default flight, seed 1', () => {
-  const totals = compareModes({ seed: 1 }).map(r => [r.mode, r.packets, r.sent, r.longestBlackoutS, r.switches, r.cyclesApart]);
-  assert.deepEqual(totals, [
+  const totals = more => compareModes({ seed: 1, ...more }).map(r => [r.mode, r.packets, r.sent, r.longestBlackoutS, r.switches, r.cyclesApart]);
+  assert.deepEqual(totals(), [
+    ['adaptive', 16842, 17055, 3, 2, 0],
+    [0, 1765, 1844, 1, 0, 0],
+    [1, 5300, 6454, 6, 0, 0],
+    [2, 9286, 11525, 20, 0, 0],
+    [3, 16695, 20745, 90, 0, 0],
+  ]);
+  assert.deepEqual(totals({ antennaSwingDb: 0 }), [      // same gain in all directions
     ['adaptive', 16710, 17055, 3, 2, 0],
     [0, 1629, 1844, 3, 0, 0],
     [1, 5194, 6454, 90, 0, 0],
     [2, 9275, 11525, 90, 0, 0],
     [3, 16695, 20745, 90, 0, 0],
   ]);
+});
+
+test('a commanded share loses a superset of a smaller one and leaves the channel alone', () => {
+  const inject = f => Object.fromEntries(Array.from({ length: 40 }, (_, i) => [50 + i, { dropData: f, dropReport: f }]));
+  const base = runFlight({ mode: 3 }).rows;
+  let before = base.map(r => r.dropped);
+  for (const f of [0.01, 0.25, 0.5, 0.75, 0.99, true]) {
+    const rows = runFlight({ mode: 3 }, inject(f)).rows;     // a fixed SF keeps the runs comparable
+    assert.equal(json(rows.map(r => [r.link, r.ch])), json(base.map(r => [r.link, r.ch])));
+    rows.forEach((r, i) => {
+      assert.ok(before[i].every((d, k) => !d || r.dropped[k]), `${f} cycle ${i}`);
+      r.packets.forEach((p, k) => assert.equal(p, r.dropped[k] ? 'lost' : base[i].packets[k], `${f} cycle ${i}`));
+    });
+    before = rows.map(r => r.dropped);
+  }
+  assert.ok(before.slice(50, 90).every(d => d.every(Boolean)));
+});
+
+test('a commanded share hits about that many packets and REPORTs, and only those that could arrive', () => {
+  const faults = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [i, { dropData: 0.25, dropReport: 0.25 }]));
+  const rows = runFlight({}, faults).rows.slice(0, 300);
+  const dropped = rows.flatMap(r => r.dropped), sent = rows.filter(r => r.request !== null);
+  near(dropped.filter(Boolean).length / dropped.length, 0.25, 0.03);
+  near(sent.filter(r => r.reportDropped).length / sent.length, 0.25, 0.08);
+  for (const r of rows) {
+    assert.ok(!r.reportDropped || r.report === 'lost');
+    assert.ok(r.inSync || !r.dropped.includes(true));
+  }
 });

@@ -15,6 +15,7 @@ function cause(row, c, report) {
   const found = [];
   if (row.link.beyondHorizon) found.push('beyond the horizon');
   else if (row.link.landed > 0) found.push('rocket lying on the ground');
+  if (c.antennaSwingDb >= 3 && row.link.antRocket + row.link.antGround <= -c.antennaSwingDb / 2) found.push('antennas pointing end-on');
   if (row.ch.nullLoss > 0) found.push('spin dropout');
   if (c.burstDb >= 3 && c.burstDb > 3 * c.noiseSd && noise >= c.burstDb) found.push('noise burst');
   if (!found.length && margin < 0) found.push('signal too weak');
@@ -28,11 +29,16 @@ export function explain(row, c) {
   const home = `HOME (${sf(0)})`, total = row.packets.length, got = row.received;
   const has = e => events.includes(e);
   const count = `${got} of ${total} DATA ${total === 1 ? 'packet' : 'packets'} arrived`;
-  const lost = row.packets.includes('lost');
-  const dataCause = inject.dropData ? ' (fault)' : cause(row, c, false);
+  // Packets the command really killed, and those the radio path lost by itself.
+  const commanded = row.dropped.filter(Boolean).length;
+  const other = row.packets.filter((x, k) => x === 'lost' && !row.dropped[k]).length;
+  const byCommand = commanded ? `${commanded} lost on command` : '';
+  const pathCause = other ? cause(row, c, false).slice(2, -1) : '';
+  const lossNotes = [byCommand, pathCause && `${commanded ? 'other ' : ''}losses: ${pathCause}`].filter(Boolean);
+  const paren = notes => notes.length ? ` (${notes.join('; ')})` : '';
 
   if (c.mode !== 'adaptive')
-    return `${count} on ${sf(p)}${lost ? dataCause : ''}. This comparison run stays on ${sf(p)} and sends no REPORT.`;
+    return `${count} on ${sf(p)}${paren(lossNotes)}. This comparison run stays on ${sf(p)} and sends no REPORT.`;
 
   const covered = row.nextListen.includes(next);
   const miss = header.miss + 1, limit = c.missLimit;
@@ -63,9 +69,10 @@ export function explain(row, c) {
   if (row.report === 'none') {
     if (!total) return `A cycle is too short for a DATA packet on ${sf(p)}, so nothing is heard and no REPORT is sent. ${cap(after())}.`;
     let why;
-    if (inject.dropData) why = `A fault blocked the DATA on ${sf(p)}`;
+    if (commanded === total) why = `All the DATA on ${sf(p)} was lost on command`;
     else if (row.packets.every(x => x === 'scan')) why = `The only DATA ${total === 1 ? 'packet' : 'packets'} went by while the ground station scanned ${list(row.listen)}`;
-    else why = `No DATA was heard on ${sf(p)}${dataCause}`;
+    else if (commanded) why = `No DATA was heard on ${sf(p)}${paren(lossNotes)}`;
+    else why = `No DATA was heard on ${sf(p)}${cause(row, c, false)}`;
     const first = `${why}, so the ground station sends no REPORT.`;
     if (has('ground-home')) {
       const both = has('rocket-home') ? `Both sides give up after ${limit} cycles and go back to ${home}`
@@ -79,7 +86,7 @@ export function explain(row, c) {
   if (row.report === 'lost') {
     const what = request !== p ? `REPORT asking for ${sf(request)}`
       : header.confirmed ? 'REPORT' : `REPORT confirming ${sf(p)}`;
-    const first = inject.dropReport ? `A fault dropped the ${what}, so ${after()}.`
+    const first = row.reportDropped ? `The ${what} was lost on command, so ${after()}.`
       : `The ${what} was lost${cause(row, c, true)}, so ${after()}.`;
     return !covered || row.nextListen.length > 1 ? `${first} ${follow}` : first;
   }
@@ -98,12 +105,12 @@ export function explain(row, c) {
     const until = row.nextListen.length > 1 ? `; meanwhile the ground station listens on ${list(row.nextListen)}` : '';
     return `${first} ${sf(next)} is a trial until a REPORT arrives there${until}.`;
   }
-  if (has('confirmed')) return `The REPORT arrived on ${sf(p)}, so the switch to ${sf(p)} is confirmed. ${count}.`;
+  if (has('confirmed')) return `The REPORT arrived on ${sf(p)}, so the switch to ${sf(p)} is confirmed. ${count}${paren(byCommand ? [byCommand] : [])}.`;
 
   const notes = [];
   if (row.packets[0] === 'scan') notes.push(`one missed while the ground station scanned ${list(row.listen)}`);
-  if (lost && dataCause) notes.push(`losses: ${dataCause.slice(2, -1)}`);
-  return `${count}${notes.length ? ` (${notes.join('; ')})` : ''} and the REPORT got back. The rocket stays on ${sf(p)}.`;
+  notes.push(...lossNotes);
+  return `${count}${paren(notes)} and the REPORT got back. The rocket stays on ${sf(p)}.`;
 }
 
 const cap = s => s[0].toUpperCase() + s.slice(1);

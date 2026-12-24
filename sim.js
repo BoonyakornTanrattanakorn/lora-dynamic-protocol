@@ -24,6 +24,9 @@ export function createSim(params = {}) {
   let i = 0;
 
   // inject: { dropReport, dropData, force, lossData, lossReport }. The last two replace the channel.
+  // dropData and dropReport are a command to lose packets: true (all) or the chance 0 < f < 1 for each one.
+  // Streams 3 and 4 belong to them, so a commanded loss never shifts the channel's numbers, and a larger
+  // share loses everything a smaller one does. (channel.js uses stream 0, the arrivals below 1 and 2.)
   function step(inject = {}) {
     const cycle = i++, t = cycle * c.cycleS;
     const force = inject.force === undefined ? undefined : Math.min(inject.force, c.ladder.length - 1);
@@ -40,19 +43,22 @@ export function createSim(params = {}) {
       return certain ? m >= 0 : x < 1 / (1 + Math.exp(-2 * (m + fade)));
     };
     const rData = stream(c.seed, cycle, 1), rReport = stream(c.seed, cycle, 2);
+    const share = v => v === true ? 1 : v > 0 ? v : 0, rDrop = stream(c.seed, cycle, 3), dropped = [];
     const packets = Array.from({ length: n[p] }, (_, k) => {
       const got = arrives(rData, margin, inject.lossData);
+      dropped.push(rDrop() < share(inject.dropData) && inSync);
       if (!inSync) return 'wrong-sf';
-      if (inject.dropData) return 'lost';
+      if (dropped[k]) return 'lost';
       if (k === 0 && listen.length > 1) return 'scan';        // assume scanning costs the first packet
       return got ? 'ok' : 'lost';
     });
     const received = packets.filter(x => x === 'ok').length;
-    let report = 'none', request = null;
+    let report = 'none', request = null, reportDropped = false;
     const events = [], wasSilent = ground.silent;
     if (adaptive) {
       request = ground.endCycle(received ? header : null, rssi - ch.noiseDown + ch.measErr, force);
-      const got = arrives(rReport, reportMargin, inject.lossReport) && !inject.dropReport;
+      reportDropped = request !== null && stream(c.seed, cycle, 4)() < share(inject.dropReport);
+      const got = arrives(rReport, reportMargin, inject.lossReport) && !reportDropped;
       if (request !== null) report = got ? 'ok' : 'lost';
       rocket.endCycle(report === 'ok' ? request : null);
       const trial = !header.confirmed, dead = report !== 'ok' && header.miss + 1 >= c.missLimit;
@@ -69,7 +75,7 @@ export function createSim(params = {}) {
     return {
       cycle, t, phase: state.phase, x: state.x, h: state.h, v: state.v,
       link, ch, rssi, margin, reportMargin, p, sf, header, listen, inSync, packets, received,
-      request, report, events, inject,
+      request, report, events, inject, dropped, reportDropped,
       next: adaptive ? rocket.p : p, nextListen: adaptive ? ground.listenSet() : [p],
     };
   }

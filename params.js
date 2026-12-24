@@ -27,7 +27,9 @@ export const GROUPS = [
     select('cr', 'Coding rate', [[1, '4/5'], [2, '4/6'], [3, '4/7'], [4, '4/8']],
       'In this simulator it only changes airtime, not how often packets get through.'),
     bool('crc', 'CRC check', 'Without CRC a real radio would not notice a damaged packet; this simulator still counts it as lost.'),
-    num('antennaGainDb', 'Antenna gain', -20, 30, 0.5, 'dB', 'Total gain of both antennas, added to the signal.'),
+    num('antennaSwingDb', 'Monopole gain, best and worst (±)', 0, 20, 0.5, 'dB',
+      'Both antennas together: this much gain when they are side-on to each other, this much loss when both point end-on. 0 ignores the angle.'),
+    num('antennaGainDb', 'Extra antenna gain', -20, 30, 0.5, 'dB', 'Added to the signal at every angle.'),
     num('uplinkOffsetDb', 'REPORT strength offset', -30, 30, 0.5, 'dB',
       'Added to the signal for the REPORT; negative means the rocket hears worse than the ground station does.'),
     num('noiseFigureDb', 'Receiver noise figure', 0, 20, 0.5, 'dB', 'Noise added by the receiver itself; more noise means less range.', adv),
@@ -63,7 +65,7 @@ export const GROUPS = [
     num('gsHeightM', 'Ground antenna height', 0.5, 500, 0.5, 'm', 'A higher antenna sees farther, especially after landing.'),
     num('padDistM', 'Distance to the pad', 1, 100000, 10, 'm', 'Ground distance from the station to the launch pad.'),
     bool('curvature', 'Curved Earth', 'Adds the loss caused by the Earth getting in the way.'),
-    num('landedLossDb', 'Extra loss after landing', 0, 60, 1, 'dB', 'Stands for a bad antenna angle and grass around the landed rocket.'),
+    num('landedLossDb', 'Extra loss after landing', 0, 60, 1, 'dB', 'Stands for the unknown antenna angle and grass around the landed rocket.'),
     num('padAntM', 'Antenna height on the pad', 0.1, 50, 0.1, 'm', 'Height of the rocket antenna before launch.', adv),
     num('landedAntM', 'Antenna height after landing', 0.05, 10, 0.05, 'm', 'Height of the rocket antenna once it lies on the ground.', adv),
   ] },
@@ -176,6 +178,11 @@ export function validate(config) {
 const baseline = level => ({ ...DEFAULTS, ...(Object.hasOwn(RANDOMNESS, level) ? RANDOMNESS[level] : {}), randomness: level });
 const text = v => Array.isArray(v) ? v.join('.') : typeof v === 'boolean' ? String(+v) : String(v);
 
+// A commanded loss: the letter alone means every packet, a number after it the percentage.
+const lossFlag = (letter, v) => !v ? '' : v === true || v >= 1 ? letter
+  : letter + Math.min(99, Math.max(1, Math.round(v * 100)));
+const lossValue = percent => percent ? +percent / 100 : true;
+
 export function encodeHash({ params = {}, faults = {}, script = null } = {}) {
   const level = LEVELS.includes(params.randomness) ? params.randomness : DEFAULTS.randomness;
   const base = baseline(level), out = [];
@@ -186,7 +193,7 @@ export function encodeHash({ params = {}, faults = {}, script = null } = {}) {
   }
   const list = Object.keys(faults).map(Number).sort((a, b) => a - b).flatMap(cycle => {
     const f = faults[cycle];
-    const flags = (f?.dropReport ? 'r' : '') + (f?.dropData ? 'd' : '') + (Number.isInteger(f?.force) ? 'f' + f.force : '');
+    const flags = lossFlag('r', f?.dropReport) + lossFlag('d', f?.dropData) + (Number.isInteger(f?.force) ? 'f' + f.force : '');
     return flags && Number.isInteger(cycle) && cycle >= 0 && cycle < MAX_CYCLES ? [`${cycle}:${flags}`] : [];
   });
   if (list.length) out.push('faults=' + list.join(','));
@@ -226,12 +233,12 @@ export function decodeHash(hash) {
   }
   const faults = {};
   for (const entry of (raw.get('faults') ?? '').split(',', MAX_CYCLES)) {
-    const m = /^(\d{1,4}):(r?)(d?)(?:f(\d))?$/.exec(entry);
+    const m = /^(\d{1,4}):(?:(r)([1-9]\d?)?)?(?:(d)([1-9]\d?)?)?(?:f(\d))?$/.exec(entry);
     if (!m || +m[1] >= MAX_CYCLES) continue;
     const f = {};
-    if (m[2]) f.dropReport = true;
-    if (m[3]) f.dropData = true;
-    if (m[4] !== undefined && +m[4] < params.ladder.length) f.force = +m[4];
+    if (m[2]) f.dropReport = lossValue(m[3]);
+    if (m[4]) f.dropData = lossValue(m[5]);
+    if (m[6] !== undefined && +m[6] < params.ladder.length) f.force = +m[6];
     if (Object.keys(f).length) faults[+m[1]] = f;
   }
   const s = raw.get('script');

@@ -5,17 +5,19 @@ import { validate, encodeHash, decodeHash } from './params.js';
 import { createTimeline, createDetail } from './timeline.js';
 import { createCharts } from './charts.js';
 import { createSettings, createFaults, fixButton, distance, h } from './controls.js';
+import { lossGroups, recovery } from './recovery.js';
+import { createTour, STEPS } from './tour.js';
 
 const $ = id => document.getElementById(id);
 const SPEEDS = [0.25, 0.5, 1, 2, 5, 10, 20];
 // Everything a scripted scenario depends on; rule 9 is left as the visitor has it.
 const RADIO_PROTOCOL = ['ladder', 'bwHz', 'cr', 'preamble', 'payload', 'reportBytes', 'crc', 'implicitHeader', 'ldro', 'txDbm',
-  'freqMHz', 'noiseFigureDb', 'antennaGainDb', 'uplinkOffsetDb', 'cycleS', 'guardS', 'gapS', 'upDb', 'downDb', 'upCycles', 'missLimit', 'mode'];
+  'freqMHz', 'noiseFigureDb', 'antennaSwingDb', 'antennaGainDb', 'uplinkOffsetDb', 'cycleS', 'guardS', 'gapS', 'upDb', 'downDb', 'upCycles', 'missLimit', 'mode'];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clone = o => ({ ...o, ladder: Array.isArray(o.ladder) ? [...o.ladder] : o.ladder });
 
 let params = clone(DEFAULTS);
-const view = { run: null, cycle: 0, frac: 0, selected: 0, playing: false, speed: 1, detailed: true, faults: {}, script: null };
+const view = { run: null, cycle: 0, frac: 0, selected: 0, playing: false, speed: 1, detailed: true, faults: {}, script: null, moreCharts: false };
 let pinned = null, check = { errors: [], warnings: [] }, stale = false, totals = null;
 
 function fatal(message) {
@@ -27,9 +29,21 @@ addEventListener('error', e => fatal(e.message));
 const timeline = createTimeline($('timeline'), { onSelect: i => { pinned = i === view.cycle ? null : i; draw(); } });
 const detail = createDetail($('detail'));
 const charts = createCharts($('charts'), { onSeek: i => seek(i, view.playing) });
-const settings = createSettings($('groups'), { onChange: changes => setParams(changes) });
+const settings = createSettings($('groups'), { onChange: changes => setParams(changes), tools: { randomness: $('random-tools') } });
+const scriptButtons = Object.entries(SCRIPTS).map(([key, s]) =>
+  h('button', { type: 'button', onclick: () => chooseScript(key) }, s.label));
 const faultPanel = createFaults($('break'), {
-  onAdd: addFault, onClear: () => setFaults({}), onLose: loseReport,
+  scripts: scriptButtons, onLose: () => losePackets(), onSwitchLose: loseReport,
+  onForce: force => {
+    const at = addFault({ force }, 1);
+    if (at) faultPanel.say(`Added to cycle ${at.from}.${view.playing ? '' : ' Press play or step forward to see it.'}`);
+  },
+  onClear: () => setFaults({}),
+  onSeek: cycle => {
+    seek(cycle);
+    // On a short screen the timeline may be out of sight; go to it.
+    if ($('timeline').getBoundingClientRect().bottom < 40) showTimeline();
+  },
   onRule9: on => setParams({ rule9: on }),
   onRemove: (from, to) => {
     faultPanel.say('');
@@ -48,8 +62,10 @@ function cleanFaults(faults, c) {
   for (const [k, f] of Object.entries(faults ?? {})) {
     if (!(Number.isInteger(+k) && +k >= 0) || !f) continue;
     const g = {};
-    if (f.dropReport) g.dropReport = true;
-    if (f.dropData) g.dropData = true;
+    for (const key of ['dropReport', 'dropData']) {
+      const v = f[key];                             // true (all), or the chance that each packet is lost
+      if (v === true || (typeof v === 'number' && v > 0 && v < 1)) g[key] = v;
+    }
     if (Number.isInteger(f.force) && f.force >= 0 && f.force < c.ladder.length) g.force = f.force;
     if (Object.keys(g).length) out[+k] = g;
   }
@@ -127,12 +143,38 @@ function setFaults(faults) {
   draw();
 }
 const nextCycle = () => Math.min(view.cycle + 1, view.run.rows.length - 1);
+// Returns the cycles that got the fault, or nothing if it could not be added.
 function addFault(inject, count) {
   if (stale) return;
   const faults = { ...view.faults }, from = nextCycle(), to = Math.min(from + count, view.run.rows.length) - 1;
   for (let i = from; i <= to; i++) faults[i] = { ...faults[i], ...inject };
-  faultPanel.say(`Added to ${from === to ? `cycle ${from}` : `cycles ${from} to ${to}`}. ${view.playing ? '' : 'Press play or step forward to see it.'}`);
   setFaults(faults);
+  return { from, to };
+}
+function losePackets({ scroll = true } = {}) {
+  if (stale) return;
+  if (view.cycle >= view.run.rows.length - 1) return faultPanel.say('This is the last cycle. Go back to an earlier one, then try again.');
+  const { inject, n } = faultPanel.choice();
+  const { from, to } = addFault(inject, n);
+  // Keep the timeline in sight, but only if the story below the button stays visible too.
+  if (scroll && $('recovery').getBoundingClientRect().top - $('playback').getBoundingClientRect().top < innerHeight - 60) showTimeline();
+  if (!view.playing && !reducedMotion) togglePlay();
+  faultPanel.say(`Losing packets in ${from === to ? `cycle ${from}` : `cycles ${from} to ${to}`}.${view.playing ? '' : ' Press “+1 cycle” to watch.'}`);
+}
+// On the slowest SF a loss has little to show, so the tour first moves to a faster SF in the air, if there is one.
+function loseInFlight() {
+  if (stale) return;
+  const { rows } = view.run, flying = r => r.phase === 'ascent' || r.phase === 'descent';
+  const steady = i => [0, 1, 2].every(k => rows[i + k]?.p > 0 && rows[i + k].report === 'ok' && flying(rows[i + k]));
+  if (!view.script && !steady(view.cycle)) {
+    const at = rows.findIndex((r, i) => steady(i));
+    if (at >= 0) seek(at);
+  }
+  losePackets({ scroll: false });
+}
+function showTimeline() {
+  const top = $('playback').getBoundingClientRect().top, bottom = $('timeline').getBoundingClientRect().bottom;
+  if (top < 0 || bottom > innerHeight) $('playback').scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' });
 }
 function loseReport() {
   if (stale) return;
@@ -187,12 +229,13 @@ function tick(now) {
 
 // ---- drawing ----
 const STATUS = [['sf', 'Rocket SF'], ['listen', 'Ground station listens on'], ['sync', 'Link state'], ['margin', 'Margin'],
-  ['miss', 'Missed REPORTs / limit'], ['packets', 'Packets received'], ['phase', 'Flight phase'], ['height', 'Height'],
+  ['miss', 'Missed REPORTs in a row'], ['packets', 'Packets received'], ['phase', 'Flight phase'], ['height', 'Height'],
   ['speed', 'Speed'], ['slant', 'Slant distance'], ['time', 'Time since start'], ['blackout', 'Longest blackout']];
+const TILES = ['sf', 'listen', 'sync', 'packets'];    // always shown; the rest are under “More numbers”
 const cells = {};
 for (const [key, label] of STATUS) {
   cells[key] = h('dd', { id: `s-${key}`, className: key === 'listen' ? 'listen' : '' });
-  document.querySelector('.status').append(h('div', {}, h('dt', {}, label), cells[key]));
+  document.querySelector(TILES.includes(key) ? '#status' : '#more-status .status').append(h('div', {}, h('dt', {}, label), cells[key]));
 }
 const shownText = {};
 function put(key, text, build) {
@@ -213,7 +256,7 @@ function status() {
     row.inSync ? '✓ In agreement' : '✕ Out of agreement')]);
   put('margin', `${row.margin >= 0 ? '+' : '−'}${round(Math.abs(row.margin), 1)} dB`);
   const miss = !done || c.mode !== 'adaptive' ? row.header.miss : row.report === 'ok' ? 0 : row.header.miss + 1;
-  put('miss', `${miss} / ${c.missLimit}`);
+  put('miss', c.mode === 'adaptive' ? `${miss} (limit ${c.missLimit})` : 'not used');
   put('packets', round(counted < 0 ? 0 : totals.packets[counted]));
   put('phase', { pad: 'On the pad', ascent: 'Climbing', descent: 'Descending', landed: 'Landed' }[row.phase] ?? row.phase);
   put('height', `${round(row.h)} m`);
@@ -221,6 +264,26 @@ function status() {
   put('slant', distance(row.link.slant));
   put('time', `${round(row.t, c.cycleS % 1 ? 1 : 0)} s`);
   put('blackout', `${round(counted < 0 ? 0 : totals.blackout[counted], c.cycleS % 1 ? 1 : 0)} s`);
+}
+
+// The story of one run of losses, told line by line as playback gets there.
+let told = { run: null }, watched = -1;
+function story() {
+  const { run, cycle, frac } = view;
+  if (told.run !== run) {
+    // Read from the rows, so the losses of a scripted example count too.
+    const lost = run.rows.flatMap((r, i) => r.inject.dropData || r.inject.dropReport ? [[i, r.inject]] : []);
+    told = { run, groups: lossGroups(Object.fromEntries(lost)), stories: new Map() };
+    watched = -1;
+  }
+  watched = Math.max(watched, frac >= 1 ? cycle : cycle - 1);
+  const group = told.groups.findLast(g => g.from <= cycle) ?? told.groups[0];
+  if (!group) return faultPanel.story('No losses yet. Press “Lose packets” to see how the link reacts and recovers.', [], cycle);
+  if (cycle < group.from) return faultPanel.story(`Losses start in cycle ${group.from}.`, [], cycle);
+  if (!told.stories.has(group.from)) told.stories.set(group.from, recovery(run.rows, run.c, group).steps);
+  const steps = told.stories.get(group.from).filter(s => s.cycle <= watched);
+  const where = group.from === group.to ? `cycle ${group.from}` : `cycles ${group.from} to ${group.to}`;
+  faultPanel.story(steps.length ? `Losses in ${where}. Select a line to go there.` : 'Lines appear here as each cycle finishes.', steps, cycle);
 }
 
 function draw() {
@@ -236,6 +299,7 @@ function draw() {
     $('follow').hidden = pinned === null;
     $('live').classList.toggle('stale', stale);
     faultPanel.update({ faults: view.faults, cycle: view.cycle, c: view.run.c, disabled: stale });
+    story();
     timeline.render(view);
     detail.render(view);
     charts.render(view);
@@ -247,15 +311,12 @@ function draw() {
   }
 }
 
-// ---- scenario row ----
+// ---- flights, scripts and playback controls ----
 const flightButtons = Object.keys(FLIGHTS).map(key => h('button', { type: 'button', onclick: () => {
   settings.cancel();
   setParams({ ...FLIGHTS[key] });
 } }, key.replace('km', ' km')));
 $('flights').append(...flightButtons);
-const scriptButtons = Object.entries(SCRIPTS).map(([key, s]) =>
-  h('button', { type: 'button', onclick: () => chooseScript(key) }, s.label));
-$('scripts').append(...scriptButtons);
 $('level').append(...['off', 'calm', 'typical', 'harsh', 'custom'].map(v => h('option', { value: v }, v[0].toUpperCase() + v.slice(1))));
 $('speed').append(...SPEEDS.map(v => h('option', { value: v }, `${v}×`)));
 $('speed').value = '1';
@@ -264,7 +325,8 @@ function scenario() {
   Object.values(FLIGHTS).forEach((f, i) => flightButtons[i].setAttribute('aria-pressed',
     !view.script && Object.entries(f).every(([k, v]) => params[k] === v)));
   Object.keys(SCRIPTS).forEach((k, i) => scriptButtons[i].setAttribute('aria-pressed', view.script === k));
-  $('unscript').hidden = !view.script;
+  $('unscript').hidden = $('script-note').hidden = !view.script;
+  $('script-note').textContent = view.script ? `Scripted example: ${SCRIPTS[view.script].label}` : '';
   $('level').value = params.randomness;
   $('seed').textContent = `Seed ${params.seed}`;
 }
@@ -281,6 +343,7 @@ function chooseScript(key) {
   rerun();
   saveHash();
   draw();
+  showTimeline();
 }
 function leaveScript() { view.script = null; view.faults = {}; faultPanel.say(''); fromStart(); rerun(); saveHash(); draw(); }
 $('unscript').onclick = leaveScript;
@@ -301,8 +364,36 @@ $('fwd').onclick = () => seek(view.cycle + 1);
 $('pos').oninput = () => seek(+$('pos').value, view.playing);
 $('speed').onchange = () => { view.speed = +$('speed').value; draw(); };
 $('follow').onclick = () => { pinned = null; draw(); };
+$('more-charts').onclick = () => {
+  view.moreCharts = !view.moreCharts;
+  $('more-charts').setAttribute('aria-expanded', view.moreCharts);
+  $('more-charts').textContent = `${view.moreCharts ? 'Hide' : 'Show'} link margin and speed`;
+  draw();
+};
+
+// ---- tour ----
+function seenTour() {
+  $('invite').hidden = true;
+  try { localStorage.setItem('tour', '1'); } catch { /* private mode: the strip returns next visit */ }
+}
+const tour = createTour({
+  steps: STEPS({
+    pause: () => { if (view.playing) togglePlay(); },
+    losePackets: loseInFlight,
+    open: id => { const el = $(id.replace('#', '')); if (el) el.open = true; },
+  }),
+  onEnd: seenTour,
+});
+const startTour = () => { seenTour(); tour.start(); };
+$('tour-open').onclick = $('invite-start').onclick = startTour;
+$('invite-no').onclick = seenTour;
+function invite() {
+  let seen = null;
+  try { seen = localStorage.getItem('tour'); } catch { /* storage blocked: offer it */ }
+  $('invite').hidden = !!seen || location.hash.length > 1;
+}
 addEventListener('keydown', e => {
-  if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || tour.active) return;
   if (e.target.closest?.('button, input, select, textarea, a, summary, [tabindex], [role=button], [role=slider]')) return;
   e.preventDefault();
   if (!e.repeat) togglePlay();
@@ -400,4 +491,5 @@ function compare(c) {
 
 window.__app = { get view() { return view; }, get params() { return params; } };
 $('boot').remove();
+invite();
 load();

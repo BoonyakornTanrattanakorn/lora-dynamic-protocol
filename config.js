@@ -19,7 +19,7 @@ export const DEFAULTS = {
   ladder: [11, 9, 8, 7],        // slowest first; index 0 is HOME
   bwHz: 500e3, cr: 1, preamble: 8, payload: 32, reportBytes: 8,
   crc: true, implicitHeader: false, ldro: 'auto',      // ldro: 'auto' | 'on' | 'off'
-  txDbm: 22, freqMHz: 915, noiseFigureDb: 6, antennaGainDb: 0, uplinkOffsetDb: -3,
+  txDbm: 22, freqMHz: 915, noiseFigureDb: 6, antennaSwingDb: 6, antennaGainDb: 0, uplinkOffsetDb: -3,
   // protocol
   cycleS: 1, guardS: 0.01, gapS: 0.003,
   upDb: 10, downDb: 6, upCycles: 3, missLimit: 3,

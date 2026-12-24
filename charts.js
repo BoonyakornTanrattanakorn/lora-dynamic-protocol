@@ -49,6 +49,7 @@ export function createCharts(el, { onSeek } = {}) {
   const x = pos => L + pos / n * PW;             // pos in cycles: cycle i covers [i, i+1)
   const xt = t => x(t / view.run.c.cycleS + 0.5); // row i is sampled at t = i * cycleS, drawn mid-cycle
 
+  const has = test => view.run.rows.some(test);
   function panel(title, height, { legend = [], shade = true, cls = '' } = {}) {
     const box = make('div', { class: `ch-panel ${cls}` }, plots);
     if (title) {
@@ -168,7 +169,7 @@ export function createCharts(el, { onSeek } = {}) {
     const svg = panel('SF in use', H, {
       cls: 'ch-sf',
       legend: [{ key: 'solid', text: 'Rocket sends on' }, { key: 'pale', text: 'Ground listens on' },
-               { key: 'apart', text: apart.length ? 'Out of step' : 'Out of step (never here)' }],
+               ...(apart.length ? [{ key: 'apart', text: 'Out of step' }] : [])],
     });
     c.ladder.forEach((sf, i) => {
       make('text', { class: 'ch-tick', x: L - 5, y: laneY(i) + lane / 2 + 3.5, 'text-anchor': 'end' }, svg, `SF${sf}`);
@@ -194,7 +195,8 @@ export function createCharts(el, { onSeek } = {}) {
     const lostReports = few && rows.some(r => r.report === 'lost');
     const svg = panel('DATA received', H, {
       cls: 'ch-packets',
-      legend: [{ key: 'got', text: 'Share of packets sent' }, { key: 'apart', text: 'Blackout: none received' },
+      legend: [{ key: 'got', text: 'Share of packets sent' },
+               ...(has(r => r.received === 0) ? [{ key: 'apart', text: 'Blackout: none received' }] : []),
                ...(lostReports ? [{ text: '✕ REPORT lost' }] : [])],
     });
     yAxis(svg, [0, 0.5, 1], y, v => `${v * 100}%`);
@@ -268,7 +270,7 @@ export function createCharts(el, { onSeek } = {}) {
     overlay(svg, 9);                             // leave the time labels undimmed
     const foot = make('div', { class: 'ch-foot' }, plots);
     make('span', {}, foot, 'Seconds from liftoff (T+)');
-    if (Object.keys(view.faults ?? {}).length) make('span', {}, foot, '▲ Faults you added');
+    if (Object.keys(view.faults ?? {}).length) make('span', {}, foot, '▲ Losses and faults you added');
     make('span', {}, foot, 'Faded: what happens if nothing changes');
   }
 
@@ -277,15 +279,20 @@ export function createCharts(el, { onSeek } = {}) {
     n = rows.length; PW = Math.max(10, W - L - R); overlays = [];
     plots.textContent = '';
     phaseHeader();
-    if (view.script) note('Link margin is not shown. This script replaces the radio channel with a perfect one, so only the scripted losses drop anything.');
-    else marginPanel();
-    sfPanel();
-    packetPanel();
-    if (rows[n - 1].t <= c.padS) note('Height and speed: the rocket stays on the pad for all of these cycles.');
+    const more = !!view.moreCharts, flies = rows[n - 1].t > c.padS;
+    if (!flies) note(`${more ? 'Height and speed' : 'Height'}: the rocket stays on the pad for all of these cycles.`);
     else {
       const km = track.apogeeM >= 2000;
       trackPanel(`Height, ${km ? 'km' : 'm'}`, track.H, km ? 1000 : 1,
         { t: c.padS + track.apogeeT, v: track.apogeeM }, `Apogee ${dist(track.apogeeM)}`);
+    }
+    sfPanel();
+    packetPanel();
+    if (more) {
+      if (view.script) note('Link margin is not shown. This script replaces the radio channel with a perfect one, so only the scripted losses drop anything.');
+      else marginPanel();
+    }
+    if (more && flies) {
       let k = 0;
       for (let i = 0; i < track.T.length && track.T[i] <= track.apogeeT; i++) if (track.V[i] > track.V[k]) k = i;
       trackPanel('Speed, m/s', track.V, 1, { t: c.padS + track.T[k], v: track.maxSpeed },
@@ -313,8 +320,9 @@ export function createCharts(el, { onSeek } = {}) {
       const f = facts(i);
       tip.textContent = '';
       make('div', { class: 'ch-tiphead' }, tip, `${f.time}, ${f.phase.toLowerCase()}, cycle ${i}`);
-      for (const [name, value] of [['Margin', f.margin], ['Rocket SF', f.sf], ['Ground listens', f.listen],
-        ['DATA received', f.packets], ['Height', f.height], ['Speed', f.speed], ['Slant distance', f.distance]]) {
+      const extra = (name, value) => view.moreCharts ? [[name, value]] : [];
+      for (const [name, value] of [...extra('Margin', f.margin), ['Rocket SF', f.sf], ['Ground listens', f.listen],
+        ['DATA received', f.packets], ['Height', f.height], ...extra('Speed', f.speed), ...extra('Slant distance', f.distance)]) {
         const row = make('div', { class: 'ch-tiprow' }, tip);
         make('span', {}, row, name); make('span', {}, row, value);
       }
@@ -344,10 +352,11 @@ export function createCharts(el, { onSeek } = {}) {
     const width = root.clientWidth;
     if (!v?.run?.rows.length || !width) return;
     const faults = Object.keys(v.faults ?? {}).join();
-    if (built.run !== v.run || built.width !== width || built.faults !== faults || built.script !== v.script) {
+    const more = !!v.moreCharts;
+    if (built.run !== v.run || built.width !== width || built.faults !== faults || built.script !== v.script || built.more !== more) {
       W = width;
       build();
-      built = { run: v.run, width, faults, script: v.script };
+      built = { run: v.run, width, faults, script: v.script, more };
       if (hover && hover.i >= n) hover = null;
     }
     const px = x(Math.min(n, v.cycle + (v.frac ?? 1))), key = `${px.toFixed(1)}`;
@@ -361,7 +370,7 @@ export function createCharts(el, { onSeek } = {}) {
     if (built.cycle !== v.cycle || !plots.hasAttribute('aria-valuenow')) {
       const f = facts(Math.min(n - 1, v.cycle));
       plots.setAttribute('aria-valuenow', String(v.cycle));
-      plots.setAttribute('aria-valuetext', `${f.time}, ${f.phase}, ${f.sf}, margin ${f.margin}, ${f.packets} packets received${f.inSync ? '' : ', out of step'}`);
+      plots.setAttribute('aria-valuetext', `${f.time}, ${f.phase}, ${f.sf}, ${v.moreCharts ? `margin ${f.margin}` : `height ${f.height}`}, ${f.packets} packets received${f.inSync ? '' : ', out of step'}`);
       built.cycle = v.cycle;
       if (kbTip) hoverDraw();
     }

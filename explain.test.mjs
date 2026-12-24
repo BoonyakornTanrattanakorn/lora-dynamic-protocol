@@ -12,7 +12,8 @@ const check = (run, tag) => {
     assert.doesNotMatch(s, /undefined|NaN|null|Infinity|\[object|\.\.| {2}/, at);
     assert.ok(s.endsWith('.'), at);
     assert.ok(s.split(/\. (?=[A-Z])/).length <= 2, at);
-    if (row.inject.dropReport && row.report === 'lost' && row.inSync) assert.match(s, /fault dropped/, at);
+    if (row.reportDropped) assert.match(s, /REPORT .*lost on command/, at);
+    if (!row.reportDropped && !row.dropped.includes(true)) assert.doesNotMatch(s, /on command/, at);
     if (!row.inSync) assert.match(s, /not hearing each other/, at);
   }
 };
@@ -35,7 +36,8 @@ test('varied settings with random faults never give broken text', () => {
     const ladder = pick(ladders), name = pick(Object.keys(RANDOMNESS));
     const faults = {};
     for (let i = 0; i < 80; i++) faults[Math.floor(r() * 250)] = pick([
-      { dropReport: true }, { dropData: true }, { force: Math.floor(r() * ladder.length) }, { dropData: true, dropReport: true }]);
+      { dropReport: true }, { dropData: true }, { force: Math.floor(r() * ladder.length) }, { dropData: true, dropReport: true },
+      { dropData: 0.25 }, { dropData: 0.75, dropReport: 0.5 }]);
     const run = runFlight({ ...RANDOMNESS[name], randomness: name, seed, ladder, ...pick(Object.values(FLIGHTS)),
       cycleS: pick([0.5, 1, 2]), missLimit: pick([1, 2, 3, 5]), rule9: r() < 0.7, txDbm: pick([22, 0, -15]),
       mode: r() < 0.15 ? 0 : 'adaptive' }, faults);
@@ -55,9 +57,18 @@ const script = (name, extra = {}) => {
 test('scripted scenarios read as expected', () => {
   for (const name of Object.keys(SCRIPTS)) { script(name); script(name, { rule9: false }); }
   const lost = script('lost-request');
-  assert.equal(lost[0], 'A fault dropped the REPORT asking for SF7, so the rocket stays on SF11 (missed REPORT 1 of 3). Next cycle the ground station listens on SF7 and SF11, so it will still hear the rocket.');
+  assert.equal(lost[0], 'The REPORT asking for SF7 was lost on command, so the rocket stays on SF11 (missed REPORT 1 of 3). Next cycle the ground station listens on SF7 and SF11, so it will still hear the rocket.');
   assert.match(script('lost-request', { rule9: false })[0], /listens only on SF7 while the rocket is on SF11/);
   assert.match(script('lost-confirmation')[1], /confirming SF7.*trial fails.*SF11/);
   assert.ok(script('uplink-dies').some(s => /goes back to HOME \(SF11\)/.test(s)));
   assert.match(script('blackout')[4], /Both sides give up after 3 cycles/);
+});
+
+test('a partial loss blames the command only for what it killed', () => {
+  const run = runFlight({ ...calm, mode: 3 }, Object.fromEntries(Array.from({ length: 5 }, (_, i) => [100 + i, { dropData: 0.5 }])));
+  for (const row of run.rows.slice(100, 105)) {
+    const n = row.dropped.filter(Boolean).length;
+    assert.ok(n > 0 && n < row.packets.length);
+    assert.match(explain(row, run.c), new RegExp(`\\(${n} lost on command`));
+  }
 });
