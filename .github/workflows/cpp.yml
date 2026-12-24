@@ -1,0 +1,23 @@
+# Builds and tests the C++ library, against vectors made fresh from the simulator's protocol code.
+name: C++ library
+on:
+  push:
+    branches: [main]
+    paths: ['cpp/**', 'web/js/sim/**', '.github/workflows/cpp.yml']
+  pull_request:
+    paths: ['cpp/**', 'web/js/sim/**', '.github/workflows/cpp.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node cpp/test/make_vectors.mjs
+      - run: cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=11 -DCMAKE_CXX_FLAGS=-Werror
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure
+      - run: build/desktop_sim

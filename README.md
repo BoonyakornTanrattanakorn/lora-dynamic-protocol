@@ -4,7 +4,7 @@ A protocol that lets a rocket and a ground station change their LoRa spreading f
 a slow, far-reaching SF when the signal is weak, a fast one when it is strong. The hard part is staying together when a
 message is lost while the SF is changing.
 
-This repository holds a simulator of the protocol that runs in the browser:
+This repository holds a [C++ library](cpp/README.md) of the protocol, and a simulator that runs in the browser:
 **https://boonyakorntanrattanakorn.github.io/lora-dynamic-protocol/**
 
 It plays a whole flight cycle by cycle. You can lose packets on command (DATA, REPORTs or both) and follow, step by step,
@@ -19,6 +19,7 @@ how the protocol reacts and recovers. A short tour on the page shows where every
 | `web/js/` | The page's code: playback (`app.js`), the controls (`controls.js`), the timeline, charts and tour, settings and links (`params.js`), and the sentences that explain a cycle or a loss (`explain.js`, `recovery.js`) |
 | `web/js/sim/` | The simulation, with no page code in it: the protocol (`protocol.js`), the flight (`flight.js`), the radio path (`channel.js`), the run itself (`sim.js`), random numbers and defaults |
 | `web/test/` | Tests |
+| `cpp/` | The C++ library, its examples and tests |
 | `.github/workflows/` | Runs the tests and publishes `web/` |
 
 ## Run the simulator
@@ -36,6 +37,15 @@ Then open http://localhost:8000. For the tests, with Node.js 22 or newer:
 
 Every push to `main` that touches `web/` is tested and then published to GitHub Pages. In a fork, choose "GitHub Actions"
 under Settings, Pages first.
+
+## The C++ library
+
+`cpp/` holds the same protocol as plain C++11, for a microcontroller or a PC. It works with any LoRa library: write a small
+class with five methods (set the SF, start receiving, start sending, sending done, get a packet), or use the ready-made
+adapter for RadioLib. There are examples for a rocket and a ground station on an ESP32, for your own radio, and a
+simulated link that runs on a PC. See [cpp/README.md](cpp/README.md).
+
+It is tested against the simulator's protocol code, but **not yet on real radios**.
 
 ## The protocol
 

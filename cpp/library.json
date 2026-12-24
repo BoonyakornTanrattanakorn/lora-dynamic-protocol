@@ -1,0 +1,11 @@
+{
+  "name": "LoraDynamicProtocol",
+  "version": "1.0.0",
+  "description": "Adaptive spreading factor LoRa telemetry link for rockets, for any radio library",
+  "keywords": "lora, rocket, telemetry, adaptive data rate, radio",
+  "repository": { "type": "git", "url": "https://github.com/BoonyakornTanrattanakorn/lora-dynamic-protocol.git" },
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": "LoraDynamicProtocol.h"
+}
