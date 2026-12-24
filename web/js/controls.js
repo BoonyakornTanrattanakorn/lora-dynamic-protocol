@@ -102,7 +102,7 @@ export function createSettings(root, { onChange, onReset, onShow = () => {}, too
       try { rows = derived(c); } catch { /* invalid settings: leave the table empty */ }
       body.replaceChildren(...rows.map((r, i) => h('tr', {},
         h('td', {}, h('span', { className: 'sw', style: `--sw: var(--sf${r.sf})` }), `SF${r.sf}${i ? '' : ' (HOME)'}`),
-        h('td', {}, `${fmt(r.airtimeMs, 1)} ms`), h('td', {}, fmt(r.packets)), h('td', {}, `${fmt(r.sensitivityDbm, 1)} dBm`))));
+        h('td', {}, r.airtimeMs < 1000 ? `${fmt(r.airtimeMs, 1)} ms` : `${fmt(r.airtimeMs / 1000, 2)} s`), h('td', {}, fmt(r.packets)), h('td', {}, `${fmt(r.sensitivityDbm, 1)} dBm`))));
     } };
   }
 
@@ -127,7 +127,7 @@ export function createSettings(root, { onChange, onReset, onShow = () => {}, too
           change(f.key, v);
         } });
       if (SLIDERS.has(f.key) && Number.isFinite(f.min) && Number.isFinite(f.max)) {
-        range = h('input', { ...attrs, type: 'range', 'aria-label': f.label,
+        range = h('input', { ...attrs, max: f.sliderMax ?? f.max, type: 'range', 'aria-label': f.label,
           oninput: () => { input.value = range.value; change(f.key, +range.value); } });
       }
       set = v => {

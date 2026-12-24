@@ -139,7 +139,8 @@
     <li>Scanning several SFs is assumed to cost exactly one packet. That is optimistic when SF7 and SF11 are scanned together.</li>
     <li>The ground station reads signal strength without the saturation that real SNR readings have.</li>
     <li>Fading is redrawn once per cycle, so changing the cycle length changes the channel a little.</li>
-    <li>No interference from others, no Doppler, no band rules. 500 kHz bandwidth is not allowed everywhere.</li>
+    <li>No interference from others and no band rules. 500 kHz bandwidth is not allowed everywhere.</li>
+    <li>No Doppler and no difference in frequency between the two radios. Both can break a real link at the narrow bandwidths, below about 62.5 kHz.</li>
   </ul>
 </dialog>
 <dialog id="related" class="prose" aria-labelledby="h-related">

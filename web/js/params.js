@@ -18,8 +18,10 @@ export const GROUPS = [
   { id: 'radio', title: 'Radio', fields: [
     { key: 'ladder', label: 'SFs to use', type: 'ladder', min: 7, max: 12,
       help: 'The SFs the link may use, slowest (HOME) first; pick at least two.' },
-    select('bwHz', 'Bandwidth', [[125e3, '125 kHz'], [250e3, '250 kHz'], [500e3, '500 kHz']],
-      'A wider bandwidth sends faster but hears weak signals less well.'),
+    // The narrow ones are 500 kHz divided by 64, 48, 32, 24, 16, 12 and 8; their usual names are rounded.
+    select('bwHz', 'Bandwidth', [[7812.5, '7.8 kHz'], [10417, '10.4 kHz'], [15625, '15.6 kHz'], [20833, '20.8 kHz'],
+      [31250, '31.25 kHz'], [41667, '41.7 kHz'], [62500, '62.5 kHz'], [125e3, '125 kHz'], [250e3, '250 kHz'], [500e3, '500 kHz']],
+      'A wider bandwidth sends faster but hears weak signals less well. A narrow one needs a longer cycle.'),
     num('txDbm', 'Transmit power', -9, 33, 1, 'dBm', 'Power the rocket sends with.'),
     num('freqMHz', 'Frequency', 137, 1020, 1, 'MHz', 'A higher frequency loses more signal over the same distance.'),
     whole('payload', 'DATA size', 1, 255, 'bytes', 'Bytes in each DATA packet.'),
@@ -39,7 +41,7 @@ export const GROUPS = [
       'Automatic switches it on when a symbol lasts over 16 ms; here it only changes airtime.', adv),
   ] },
   { id: 'protocol', title: 'Protocol', fields: [
-    num('cycleS', 'Cycle length', 0.1, 60, 0.1, 's', 'Time for one round of DATA packets and one REPORT.'),
+    num('cycleS', 'Cycle length', 0.1, 600, 0.1, 's', 'Time for one round of DATA packets and one REPORT.', { sliderMax: 60 }),
     num('upDb', 'Speed-up margin', -10, 40, 0.5, 'dB', 'Spare signal a faster SF needs before the link moves to it.'),
     num('downDb', 'Slow-down margin', -10, 40, 0.5, 'dB', 'With less spare signal than this, the link slows down at once.'),
     whole('upCycles', 'Good cycles before speeding up', 1, 100, 'cycles', 'How many cycles in a row must show enough margin.'),
@@ -162,6 +164,8 @@ export function validate(config) {
     }
   }
 
+  if (good('bwHz') && c.bwHz < 62500)
+    warn('bwHz', 'Real radios need very accurate clocks (TCXO) at this bandwidth, and a fast rocket adds Doppler shift. The simulator ignores both.');
   if (c.crc === false)
     warn('crc', 'Without CRC a real radio would pass damaged packets on unnoticed. The simulator still counts them as lost.',
       { label: 'Turn CRC on', changes: { crc: true } });

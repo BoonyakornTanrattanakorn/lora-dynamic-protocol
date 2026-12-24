@@ -188,3 +188,17 @@ test('mode must be adaptive or an SF in the list', () => {
   assert.deepEqual(check({ mode: 3 }).errors, []);
   for (const mode of [4, -1, 1.5, 'fast']) assert.deepEqual(keys(check({ mode }).errors), ['mode']);
 });
+
+test('every bandwidth works after its suggested fix and survives the link', () => {
+  const options = GROUPS.flatMap(g => g.fields).find(f => f.key === 'bwHz').options;
+  assert.deepEqual(options.map(o => parseFloat(o.label)), [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500]);
+  for (const { value: bwHz, label } of options) for (const ladder of [D.ladder, [12, 7]]) {
+    assert.ok(Math.abs(bwHz / 1000 - parseFloat(label)) < 0.05, label);
+    let c = { ...D, bwHz, ladder };
+    for (const e of validate(c).errors) c = { ...c, ...e.fix.changes };
+    assert.deepEqual(validate(c).errors, [], label);
+    assert.equal(validate(c).warnings.some(w => w.key === 'bwHz'), bwHz < 62500);
+    assert.ok(runFlight(c).stats.packets > 0, label);
+    assert.equal(decodeHash(encodeHash({ params: c })).params.bwHz, bwHz);
+  }
+});

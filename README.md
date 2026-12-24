@@ -81,6 +81,9 @@ This is a teaching model. It does not predict the range of a real link, and it h
   can do this depends on the radio and the settings.
 - **Randomness off** removes all of these, so every run is the same: a packet arrives exactly when its margin is
   zero or more. A link that sits just below that point is then lost completely, instead of now and then.
+- **Bandwidth:** 7.8 to 500 kHz. Narrow bandwidths reach further but make packets last seconds, so they need a longer
+  cycle. Below 62.5 kHz real radios also need very accurate clocks, and the Doppler shift of a fast rocket matters.
+  Neither is modelled.
 - Legal limits on power, frequency and airtime are not checked.
 
 ## Credits and related work

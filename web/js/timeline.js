@@ -485,7 +485,7 @@ export function createDetail(el, { onStep } = {}) {
     const mag = 10 ** Math.floor(Math.log10(want)), step = [1, 2, 2.5, 5, 10].find(m => m * mag >= want) * mag;
     for (let t = 0; t <= ms + 1e-6; t += step) {
       const x = sx(t / 1000), end = t + step > ms + 1e-6;
-      out.push(`<path class="tl-axis" d="M${x} 162v5"/><text class="tl-dim" x="${x}" y="180" text-anchor="${!t ? 'start' : end && x > W - 40 ? 'end' : 'middle'}">${Math.round(t)}${end ? ' ms' : ''}</text>`);
+      out.push(`<path class="tl-axis" d="M${x} 162v5"/><text class="tl-dim" x="${x}" y="180" text-anchor="${!t ? 'start' : end && x > W - 40 ? 'end' : 'middle'}">${ms < 10000 ? Math.round(t) : +(t / 1000).toFixed(1)}${end ? ms < 10000 ? ' ms' : ' s' : ''}</text>`);
     }
     items = hits;
     const zones = hits.map((b, i) => {
