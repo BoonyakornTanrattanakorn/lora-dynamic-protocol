@@ -44,7 +44,8 @@ int main(int argc, char** argv) {
       c = ldp::Config();
       s >> tag >> miss >> up >> c.upDb >> c.downDb >> rule9 >> count;
       c.missLimit = miss; c.upCycles = up; c.rule9 = rule9; c.profiles = count;
-      for (int i = 0; i < count; i++) { int sf; s >> sf; c.ladder[i] = sf; }
+      CHECK(count >= 1 && count <= ldp::kMaxProfiles, "line %d", line);
+      for (int i = 0; i < count && i < ldp::kMaxProfiles; i++) { int sf; s >> sf; c.ladder[i] = sf; }
       rocket = ldp::Rocket(c);
       ground = ldp::Ground(c);
       traces++;
