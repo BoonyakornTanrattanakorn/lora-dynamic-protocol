@@ -1,10 +1,10 @@
 // State, playback, status, URL and comparison. The simulation itself lives in sim.js.
-import { DEFAULTS, RANDOMNESS, FLIGHTS, SCRIPTS } from './config.js';
-import { runFlight, compareModes } from './sim.js';
+import { DEFAULTS, RANDOMNESS, FLIGHTS, SCRIPTS } from './sim/config.js';
+import { runFlight, compareModes } from './sim/sim.js';
 import { validate, encodeHash, decodeHash } from './params.js';
 import { createTimeline, createDetail } from './timeline.js';
 import { createCharts } from './charts.js';
-import { createSettings, createFaults, fixButton, distance, h } from './controls.js';
+import { createSettings, createFaults, createTabs, fixButton, distance, h } from './controls.js';
 import { lossGroups, recovery } from './recovery.js';
 import { createTour, STEPS } from './tour.js';
 
@@ -14,6 +14,7 @@ const SPEEDS = [0.25, 0.5, 1, 2, 5, 10, 20];
 const RADIO_PROTOCOL = ['ladder', 'bwHz', 'cr', 'preamble', 'payload', 'reportBytes', 'crc', 'implicitHeader', 'ldro', 'txDbm',
   'freqMHz', 'noiseFigureDb', 'antennaSwingDb', 'antennaGainDb', 'uplinkOffsetDb', 'cycleS', 'guardS', 'gapS', 'upDb', 'downDb', 'upCycles', 'missLimit', 'mode'];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fit = matchMedia('(min-width: 1100px) and (min-height: 580px)');     // the one-screen layout, as in style.css
 const clone = o => ({ ...o, ladder: Array.isArray(o.ladder) ? [...o.ladder] : o.ladder });
 
 let params = clone(DEFAULTS);
@@ -27,29 +28,41 @@ function fatal(message) {
 addEventListener('error', e => fatal(e.message));
 
 const timeline = createTimeline($('timeline'), { onSelect: i => { pinned = i === view.cycle ? null : i; draw(); } });
-const detail = createDetail($('detail'));
+const detail = createDetail($('detail'), { onStep: d => seek(view.selected + d) });
+const follow = h('button', { type: 'button', id: 'follow', hidden: true, onclick: () => { pinned = null; draw(); } }, 'Follow playback again');
+$('detail').querySelector('.tl-actions').append(follow);
 const charts = createCharts($('charts'), { onSeek: i => seek(i, view.playing) });
-const settings = createSettings($('groups'), { onChange: changes => setParams(changes), tools: { randomness: $('random-tools') } });
+const settings = createSettings($('groups'), {
+  onChange: changes => setParams(changes), onReset: resetSettings, onShow: () => tabs.select('settings'),
+  tools: { randomness: $('random-tools') },
+});
 const scriptButtons = Object.entries(SCRIPTS).map(([key, s]) =>
   h('button', { type: 'button', onclick: () => chooseScript(key) }, s.label));
-const faultPanel = createFaults($('break'), {
+const faultPanel = createFaults($('break'), $('experiments'), {
   scripts: scriptButtons, onLose: () => losePackets(), onSwitchLose: loseReport,
   onForce: force => {
     const at = addFault({ force }, 1);
     if (at) faultPanel.say(`Added to cycle ${at.from}.${view.playing ? '' : ' Press play or step forward to see it.'}`);
   },
   onClear: () => setFaults({}),
-  onSeek: cycle => {
-    seek(cycle);
-    // On a short screen the timeline may be out of sight; go to it.
-    if ($('timeline').getBoundingClientRect().bottom < 40) showTimeline();
-  },
+  onSeek: cycle => { seek(cycle); showTimeline(); },
   onRule9: on => setParams({ rule9: on }),
   onRemove: (from, to) => {
     faultPanel.say('');
     setFaults(Object.fromEntries(Object.entries(view.faults).filter(([k]) => +k < from || +k > to)));
   },
 });
+
+// On a small screen the panel is a sheet at the bottom: pressing the open tab folds it away.
+const tabs = createTabs($('panel-tabs'), {
+  label: 'Controls',
+  tabs: [['settings', 'Settings', $('settings')], ['lose', 'Lose packets', $('break')], ['experiments', 'Experiments', $('experiments')]],
+  onSelect: (id, again) => $('panel').classList.toggle('closed', again && !$('panel').classList.contains('closed')),
+});
+function showTab(id) {
+  if (id) tabs.select(id);
+  $('panel').classList.toggle('closed', !id);
+}
 
 // ---- running ----
 function safeCheck(c) {
@@ -151,13 +164,12 @@ function addFault(inject, count) {
   setFaults(faults);
   return { from, to };
 }
-function losePackets({ scroll = true } = {}) {
+function losePackets() {
   if (stale) return;
   if (view.cycle >= view.run.rows.length - 1) return faultPanel.say('This is the last cycle. Go back to an earlier one, then try again.');
   const { inject, n } = faultPanel.choice();
   const { from, to } = addFault(inject, n);
-  // Keep the timeline in sight, but only if the story below the button stays visible too.
-  if (scroll && $('recovery').getBoundingClientRect().top - $('playback').getBoundingClientRect().top < innerHeight - 60) showTimeline();
+  showTimeline();
   if (!view.playing && !reducedMotion) togglePlay();
   faultPanel.say(`Losing packets in ${from === to ? `cycle ${from}` : `cycles ${from} to ${to}`}.${view.playing ? '' : ' Press “+1 cycle” to watch.'}`);
 }
@@ -170,11 +182,11 @@ function loseInFlight() {
     const at = rows.findIndex((r, i) => steady(i));
     if (at >= 0) seek(at);
   }
-  losePackets({ scroll: false });
+  losePackets();
 }
+// Only the small layout scrolls; there the open sheet covers the lower part of the page.
 function showTimeline() {
-  const top = $('playback').getBoundingClientRect().top, bottom = $('timeline').getBoundingClientRect().bottom;
-  if (top < 0 || bottom > innerHeight) $('playback').scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' });
+  if (!fit.matches && !tour.active) $('playback').scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' });
 }
 function loseReport() {
   if (stale) return;
@@ -296,7 +308,8 @@ function draw() {
     for (const id of ['play', 'back', 'fwd', 'restart', 'pos']) $(id).disabled = stale;
     $('pos').value = view.cycle;
     $('where').textContent = `Cycle ${view.cycle} of ${last}${view.cycle === last && !view.playing ? ' (end)' : ''}`;
-    $('follow').hidden = pinned === null;
+    follow.hidden = pinned === null;
+    moreChartsText();
     $('live').classList.toggle('stale', stale);
     faultPanel.update({ faults: view.faults, cycle: view.cycle, c: view.run.c, disabled: stale });
     story();
@@ -328,7 +341,6 @@ function scenario() {
   $('unscript').hidden = $('script-note').hidden = !view.script;
   $('script-note').textContent = view.script ? `Scripted example: ${SCRIPTS[view.script].label}` : '';
   $('level').value = params.randomness;
-  $('seed').textContent = `Seed ${params.seed}`;
 }
 function chooseScript(key) {
   settings.cancel();
@@ -356,20 +368,37 @@ $('level').onchange = () => {
   setParams({ randomness: level });
 };
 $('reseed').onclick = () => setParams({ seed: 1 + Math.floor(Math.random() * 999999) });
-$('reset').onclick = () => { settings.cancel(); params = clone(DEFAULTS); setParams({}); leaveScript(); };
+function resetSettings() { settings.cancel(); params = clone(DEFAULTS); setParams({}); leaveScript(); }
 $('play').onclick = togglePlay;
 $('restart').onclick = () => seek(0, view.playing);
 $('back').onclick = () => seek(view.cycle - 1);
 $('fwd').onclick = () => seek(view.cycle + 1);
 $('pos').oninput = () => seek(+$('pos').value, view.playing);
 $('speed').onchange = () => { view.speed = +$('speed').value; draw(); };
-$('follow').onclick = () => { pinned = null; draw(); };
-$('more-charts').onclick = () => {
-  view.moreCharts = !view.moreCharts;
-  $('more-charts').setAttribute('aria-expanded', view.moreCharts);
-  $('more-charts').textContent = `${view.moreCharts ? 'Hide' : 'Show'} link margin and speed`;
-  draw();
-};
+$('more-charts').onclick = () => { view.moreCharts = !view.moreCharts; draw(); };
+// With one screen to fill, the other charts take the place of the main ones; otherwise they are added below.
+function moreChartsText() {
+  const text = !view.moreCharts ? 'Show link margin and speed' : fit.matches ? 'Show height, SF and DATA' : 'Hide link margin and speed';
+  if ($('more-charts').textContent !== text) $('more-charts').textContent = text;
+}
+
+// ---- pop-ups ----
+const menu = $('menu');
+document.addEventListener('click', e => {
+  const open = e.target.closest?.('[data-dialog]');
+  if (open) $(open.dataset.dialog).showModal();
+  if (e.target.closest?.('.dlg-close')) e.target.closest('dialog').close();
+  if (e.target.matches?.('dialog')) {                // the backdrop belongs to the dialog, so look at where the press was
+    const r = e.target.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) e.target.close();
+  }
+  if (menu.open && (open || !menu.contains(e.target))) menu.open = false;
+});
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !menu.open) return;
+  menu.open = false;
+  menu.firstElementChild.focus();
+});
 
 // ---- tour ----
 function seenTour() {
@@ -380,7 +409,7 @@ const tour = createTour({
   steps: STEPS({
     pause: () => { if (view.playing) togglePlay(); },
     losePackets: loseInFlight,
-    open: id => { const el = $(id.replace('#', '')); if (el) el.open = true; },
+    tab: showTab,
   }),
   onEnd: seenTour,
 });
@@ -393,7 +422,7 @@ function invite() {
   $('invite').hidden = !!seen || location.hash.length > 1;
 }
 addEventListener('keydown', e => {
-  if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || tour.active) return;
+  if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || tour.active || document.querySelector('dialog[open]')) return;
   if (e.target.closest?.('button, input, select, textarea, a, summary, [tabindex], [role=button], [role=slider]')) return;
   e.preventDefault();
   if (!e.repeat) togglePlay();

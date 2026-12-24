@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { explain, EVENT_LABELS } from './explain.js';
-import { runFlight } from './sim.js';
-import { RANDOMNESS, FLIGHTS, SCRIPTS } from './config.js';
-import { rng } from './random.js';
+import { explain, EVENT_LABELS } from '../js/explain.js';
+import { runFlight } from '../js/sim/sim.js';
+import { RANDOMNESS, FLIGHTS, SCRIPTS } from '../js/sim/config.js';
+import { rng } from '../js/sim/random.js';
 
 const check = (run, tag) => {
   for (const row of run.rows) {

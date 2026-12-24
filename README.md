@@ -1,53 +1,41 @@
-# LoRa adaptive-SF rocket link simulator
+# LoRa dynamic protocol
 
-A rocket and a ground station agree on their LoRa spreading factor (SF) as the flight goes on: a slow,
-far-reaching SF when the signal is weak, a fast one when it is strong. This page simulates a whole flight and
-shows each cycle of that exchange, including the awkward moment when a reply is lost while the SF is changing.
+A protocol that lets a rocket and a ground station change their LoRa spreading factor (SF) together during a flight:
+a slow, far-reaching SF when the signal is weak, a fast one when it is strong. The hard part is staying together when a
+message is lost while the SF is changing.
 
-You can also lose packets on command (DATA, REPORTs or both) and follow, step by step, how the protocol reacts
-and recovers. A short tour on the page shows where everything is.
+This repository holds a simulator of the protocol that runs in the browser:
+**https://boonyakorntanrattanakorn.github.io/lora-dynamic-protocol/**
 
-Live page: https://boonyakorntanrattanakorn.github.io/lora-dynamic-protocol/
+It plays a whole flight cycle by cycle. You can lose packets on command (DATA, REPORTs or both) and follow, step by step,
+how the protocol reacts and recovers. A short tour on the page shows where everything is.
 
-It is plain HTML, CSS and JavaScript modules: no framework, no build step, no outside requests.
+## Layout
 
-## Run it locally
+| Folder | What it holds |
+| --- | --- |
+| `web/` | The simulator |
+| `web/index.html`, `web/css/` | The page and its styles |
+| `web/js/` | The page's code: playback (`app.js`), the controls (`controls.js`), the timeline, charts and tour, settings and links (`params.js`), and the sentences that explain a cycle or a loss (`explain.js`, `recovery.js`) |
+| `web/js/sim/` | The simulation, with no page code in it: the protocol (`protocol.js`), the flight (`flight.js`), the radio path (`channel.js`), the run itself (`sim.js`), random numbers and defaults |
+| `web/test/` | Tests |
+| `.github/workflows/` | Runs the tests and publishes `web/` |
 
-Browsers only load JavaScript modules over http, so serve the folder:
+## Run the simulator
 
+It is plain HTML, CSS and JavaScript modules: no framework, no build step, no outside requests. Browsers only load
+modules over http, so serve the folder:
+
+    cd web
     python -m http.server 8000
 
-Then open http://localhost:8000.
+Then open http://localhost:8000. For the tests, with Node.js 22 or newer:
 
-## Run the tests
-
-With Node.js 20 or newer:
-
+    cd web
     node --test
 
-## Deploy
-
-It is a static site. On GitHub: Settings, Pages, "Deploy from a branch", then pick the branch and the root folder.
-The empty `.nojekyll` file makes GitHub serve the files as they are. All paths are relative.
-
-## Files
-
-| File | What it holds |
-| --- | --- |
-| `index.html`, `style.css`, `app.js`, `controls.js` | The page, playback and settings |
-| `timeline.js`, `timeline.css`, `charts.js`, `charts.css` | The cycle timeline, the detail view and the charts |
-| `explain.js` | One or two plain sentences for each cycle |
-| `recovery.js` | The story of a commanded packet loss and the recovery from it |
-| `tour.js`, `tour.css` | The guided tour of the page |
-| `params.js` | Settings, their limits and checks, and the shareable URL |
-| `config.js` | Defaults, flight presets, randomness levels and scripted scenarios |
-| `protocol.js` | LoRa airtime and sensitivity, and the two protocol state machines |
-| `flight.js` | The rocket flight and the standard atmosphere |
-| `channel.js` | Path loss and the random parts of the link |
-| `sim.js` | Runs the flight cycle by cycle |
-| `random.js` | Seeded random numbers |
-| `tokens.css` | Colours and type |
-| `*.test.mjs` | Tests |
+Every push to `main` that touches `web/` is tested and then published to GitHub Pages. In a fork, choose "GitHub Actions"
+under Settings, Pages first.
 
 ## The protocol
 
@@ -74,6 +62,8 @@ This is a teaching model. It does not predict the range of a real link, and it h
   Atmosphere. The motor is sized to reach the chosen height. The drag curve is assumed.
 - **Path loss:** free-space loss, then the larger of a flat-ground reflection loss and the smooth round-Earth
   diffraction loss of ITU-R Recommendation P.526 (first term only, typical land). No terrain, buildings or trees.
+  The ground antenna is 2 m high by default, which costs a lot of signal once the rocket is on the ground: the default
+  10 km flight loses contact after landing.
 - **Antennas:** a monopole at each end, with the quarter-wave pattern. Together they give +6 dB when side-on to each
   other and −6 dB when both point end-on, for example while the rocket climbs overhead. The rocket's antenna points
   along its path on the way up and hangs upright under the parachute. The two limits are chosen, and real nulls can be

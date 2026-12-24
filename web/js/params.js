@@ -1,7 +1,7 @@
 // params.js: what every setting means, which values are allowed, and how they travel in the URL. No DOM.
-import { DEFAULTS, RANDOMNESS, SCRIPTS } from './config.js';
-import { airtime, sensitivity, packetsPerCycle, minCycle } from './protocol.js';
-import { getTrack } from './sim.js';
+import { DEFAULTS, RANDOMNESS, SCRIPTS } from './sim/config.js';
+import { airtime, sensitivity, packetsPerCycle, minCycle } from './sim/protocol.js';
+import { getTrack } from './sim/sim.js';
 
 const MAX_LADDER = 6, MAX_CYCLES = 5000;
 
@@ -16,7 +16,7 @@ const adv = { advanced: true };
 
 export const GROUPS = [
   { id: 'radio', title: 'Radio', fields: [
-    { key: 'ladder', label: 'SFs to choose from', type: 'ladder', min: 7, max: 12,
+    { key: 'ladder', label: 'SFs to use', type: 'ladder', min: 7, max: 12,
       help: 'The SFs the link may use, slowest (HOME) first; pick at least two.' },
     select('bwHz', 'Bandwidth', [[125e3, '125 kHz'], [250e3, '250 kHz'], [500e3, '500 kHz']],
       'A wider bandwidth sends faster but hears weak signals less well.'),
@@ -27,11 +27,11 @@ export const GROUPS = [
     select('cr', 'Coding rate', [[1, '4/5'], [2, '4/6'], [3, '4/7'], [4, '4/8']],
       'In this simulator it only changes airtime, not how often packets get through.'),
     bool('crc', 'CRC check', 'Without CRC a real radio would not notice a damaged packet; this simulator still counts it as lost.'),
-    num('antennaSwingDb', 'Monopole gain, best and worst (±)', 0, 20, 0.5, 'dB',
+    num('antennaSwingDb', 'Monopole gain (±)', 0, 20, 0.5, 'dB',
       'Both antennas together: this much gain when they are side-on to each other, this much loss when both point end-on. 0 ignores the angle.'),
-    num('antennaGainDb', 'Extra antenna gain', -20, 30, 0.5, 'dB', 'Added to the signal at every angle.'),
+    num('antennaGainDb', 'Extra antenna gain', -20, 30, 0.5, 'dB', 'Added to the signal at every angle.', adv),
     num('uplinkOffsetDb', 'REPORT strength offset', -30, 30, 0.5, 'dB',
-      'Added to the signal for the REPORT; negative means the rocket hears worse than the ground station does.'),
+      'Added to the signal for the REPORT; negative means the rocket hears worse than the ground station does.', adv),
     num('noiseFigureDb', 'Receiver noise figure', 0, 20, 0.5, 'dB', 'Noise added by the receiver itself; more noise means less range.', adv),
     whole('preamble', 'Preamble length', 6, 64, 'symbols', 'Symbols sent before each packet; here it only changes airtime.', adv),
     bool('implicitHeader', 'Implicit header', 'Leaves out the LoRa header, so both ends must know the packet length in advance.', adv),

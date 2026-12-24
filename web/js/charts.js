@@ -1,9 +1,12 @@
 // charts.js: whole-flight charts on one shared time axis. Drawing is rebuilt only when the run or the
 // size changes; each frame just moves the playhead. Colours are CSS variables, so themes need no redraw.
-import { sensitivity } from './protocol.js';
+// On a big enough screen ("fit") the charts fill the element given exactly; otherwise they stack.
+import { sensitivity } from './sim/protocol.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-const L = 38, R = 8;                             // shared plot gutters
+const R = 8;                                     // shared right gutter
+const FIT = '(min-width: 1100px) and (min-height: 580px)';
+const PHASES_H = 16, AXIS_H = 24, FOOT_H = 18, GAP = 4, NOTE_H = 18; // fit mode; see charts.css
 const CLAMP_LO = -20, CLAMP_HI = 60;
 const PHASE_NAMES = { pad: 'Pad', ascent: 'Ascent', descent: 'Descent', landed: 'Landed' };
 
@@ -43,23 +46,27 @@ export function createCharts(el, { onSeek } = {}) {
   const tip = make('div', { class: 'ch-tip', 'aria-hidden': 'true' }, root);
   tip.hidden = true;
 
+  const query = matchMedia(FIT);
   let view = null, built = {}, W = 0, PW = 0, n = 0, overlays = [];
+  let fit = false, tall = 0, L = 38, keys = [];  // L: left gutter; keys: legend of the fit foot line
   let hover = null, kbTip = false, press = null, shown = '', tipFor = '';
 
   const x = pos => L + pos / n * PW;             // pos in cycles: cycle i covers [i, i+1)
   const xt = t => x(t / view.run.c.cycleS + 0.5); // row i is sampled at t = i * cycleS, drawn mid-cycle
 
   const has = test => view.run.rows.some(test);
+  function legendItem(parent, item) {
+    const span = make('span', { class: 'ch-key' }, parent);
+    if (item.key) make('span', { class: `ch-swatch ch-swatch-${item.key}`, style: item.color ? `--c:${item.color}` : '' }, span);
+    make('span', {}, span, item.text);
+  }
   function panel(title, height, { legend = [], shade = true, cls = '' } = {}) {
     const box = make('div', { class: `ch-panel ${cls}` }, plots);
-    if (title) {
+    if (fit) keys.push(...legend);
+    else if (title) {
       const head = make('div', { class: 'ch-head' }, box);
       make('span', { class: 'ch-title' }, head, title);
-      for (const item of legend) {
-        const span = make('span', { class: 'ch-key' }, head);
-        if (item.key) make('span', { class: `ch-swatch ch-swatch-${item.key}`, style: item.color ? `--c:${item.color}` : '' }, span);
-        make('span', {}, span, item.text);
-      }
+      for (const item of legend) legendItem(head, item);
     }
     const svg = make('svg', { width: W, height, viewBox: `0 0 ${W} ${height}`, 'aria-hidden': 'true' }, box);
     if (shade) for (const p of runs(view.run.rows, r => r.phase)) {
@@ -67,6 +74,19 @@ export function createCharts(el, { onSeek } = {}) {
       if (p.from) make('line', { class: 'ch-phase', x1: x(p.from), x2: x(p.from), y1: 0, y2: height }, svg);
     }
     return svg;
+  }
+  // Fit mode: the title sits in the left gutter, on two lines if it would run into a tick label.
+  function gutterTitle(svg, title) {
+    if (!fit) return;
+    let room = L - 4;
+    for (const t of svg.querySelectorAll('text.ch-tick'))
+      if (+t.getAttribute('y') < 22) room = Math.min(room, +t.getAttribute('x') - t.getComputedTextLength() - 5);
+    const text = make('text', { class: 'ch-gtitle', x: 0, y: 10 }, svg, title);
+    const cut = title.lastIndexOf(' ');
+    if (cut < 0 || text.getComputedTextLength() <= room) return;
+    text.textContent = '';
+    make('tspan', { x: 0 }, text, title.slice(0, cut));
+    make('tspan', { x: 0, dy: 12 }, text, title.slice(cut + 1));
   }
   function overlay(svg, h = +svg.getAttribute('height')) { // call last, so it lies over the data
     overlays.push({
@@ -81,26 +101,26 @@ export function createCharts(el, { onSeek } = {}) {
       make('text', { class: 'ch-tick', x: L - 5, y: y(v) + 3.5, 'text-anchor': 'end' }, svg, fmt(v));
     }
   }
-  const note = (text) => make('div', { class: 'ch-note' }, plots, text);
+  const note = (text) => make('div', { class: 'ch-note', title: text }, plots, text);
   const bar = (svg, from, to, y, h, attrs, min = 1) =>
-    make('rect', { x: x(from), y, height: h, width: Math.max(min, x(to) - x(from)), ...attrs }, svg);
+    make('rect', { x: x(from), y, height: Math.max(0, h), width: Math.max(min, x(to) - x(from)), ...attrs }, svg);
 
   function phaseHeader() {
-    const svg = panel(null, 18, { shade: false, cls: 'ch-phases' });
+    const svg = panel(null, fit ? PHASES_H : 18, { shade: false, cls: 'ch-phases' });
     const items = runs(view.run.rows, r => r.phase).map(p => {
       const text = make('text', { class: 'ch-phasename', y: 12 }, svg, PHASE_NAMES[p.k] ?? p.k);
       const w = text.getComputedTextLength(), mid = (x(p.from) + x(p.to)) / 2;
       return { text, w, mid, left: mid - w / 2 };
     });
     // Short phases (pad, ascent) would overlap: push right, then back in from the right edge.
-    let edge = 0;
+    let edge = fit ? L : 0;
     for (const it of items) { it.left = Math.max(it.left, edge); edge = it.left + it.w + 8; }
     edge = W;
     for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; it.left = Math.min(it.left, edge - it.w); edge = it.left - 8; }
     for (const it of items) it.text.setAttribute('x', it.left);
   }
 
-  function marginPanel() {
+  function marginPanel(height) {
     const { rows, c } = view.run, adaptive = c.mode === 'adaptive';
     const sens = c.ladder.map(sf => sensitivity(sf, c));
     const upAt = p => p < c.ladder.length - 1 ? c.upDb + sens[p + 1] - sens[p] : null;
@@ -110,7 +130,7 @@ export function createCharts(el, { onSeek } = {}) {
       if (adaptive && upAt(r.p) !== null) max = Math.max(max, upAt(r.p));
     }
     const lo = Math.max(CLAMP_LO, Math.floor((min - 2) / 10) * 10), hi = Math.min(CLAMP_HI, Math.ceil((max + 2) / 10) * 10);
-    const H = W > 700 ? 230 : 190, y = v => 6 + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * (H - 12);
+    const H = height ?? (W > 700 ? 230 : 190), y = v => 6 + (hi - Math.max(lo, Math.min(hi, v))) / (hi - lo) * (H - 12);
 
     const legend = [...new Set(rows.map(r => r.p))].sort((a, b) => a - b)
       .map(p => ({ key: 'line', color: sfVar(c.ladder[p]), text: `SF${c.ladder[p]}` }));
@@ -118,11 +138,11 @@ export function createCharts(el, { onSeek } = {}) {
     else legend.push({ text: 'Fixed SF, so no switching' });
     const over = min < lo || max > hi || rows.some(r => r.margin > hi || r.margin < lo);
     if (over) legend.push({ key: 'clip', text: `Beyond ${num(lo)} to ${num(hi)} dB, drawn at the edge` });
-    const svg = panel('Link margin, dB', H, { legend, cls: 'ch-margin' });
+    const svg = panel('Link margin, dB', H, { legend, cls: 'ch-chart ch-margin' });
 
-    const step = niceStep(hi - lo, 5), ticks = [];
+    const step = niceStep(hi - lo, fit ? Math.max(1.5, Math.min(5, (H - 12) / 13)) : 5), ticks = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
-    make('rect', { class: 'ch-lost', x: L, y: y(0), width: PW, height: y(lo) - y(0) }, svg);
+    make('rect', { class: 'ch-lost', x: L, y: y(0), width: PW, height: Math.max(0, y(lo) - y(0)) }, svg);
     yAxis(svg, ticks, y, num);
 
     make('line', { class: 'ch-zero', x1: L, x2: L + PW, y1: y(0), y2: y(0) }, svg);
@@ -158,48 +178,54 @@ export function createCharts(el, { onSeek } = {}) {
       for (const s of runs(rows, r => test(r.margin))) if (s.k)
         for (let m = (x(s.from) + Math.min(x(s.to), x(s.from) + 8)) / 2; m < x(s.to); m += 12)
           make('path', { class: 'ch-clip', d: `M${m - 3.5} ${at + dir * 5}L${m} ${at}L${m + 3.5} ${at + dir * 5}Z` }, svg);
-    make('text', { class: 'ch-label', x: L + 4, y: Math.min(H - 3, y(0) + 12) }, svg, 'Link lost below 0 dB');
+    if (!fit || y(lo) - y(0) >= 13)
+      make('text', { class: 'ch-label', x: L + 4, y: Math.min(H - 3, y(0) + 12) }, svg, 'Link lost below 0 dB');
+    gutterTitle(svg, 'Link margin, dB');
     overlay(svg);
   }
 
-  function sfPanel() {
-    const { rows, c } = view.run, k = c.ladder.length, lane = 15, top = 15, H = top + k * lane + 2;
+  function sfPanel(height) {
+    const { rows, c } = view.run, k = c.ladder.length, top = fit ? 14 : 15;
+    const lane = fit ? (height - top - 2) / k : 15, H = fit ? height : top + k * lane + 2;
+    const every = lane < 10 ? 2 : 1, thick = Math.min(6, lane - 3); // very thin lanes: label every other one
     const laneY = i => top + (k - 1 - i) * lane;
     const apart = runs(rows, r => !r.inSync).filter(s => s.k);
     const svg = panel('SF in use', H, {
-      cls: 'ch-sf',
+      cls: 'ch-chart ch-sf',
       legend: [{ key: 'solid', text: 'Rocket sends on' }, { key: 'pale', text: 'Ground listens on' },
                ...(apart.length ? [{ key: 'apart', text: 'Out of step' }] : [])],
     });
     c.ladder.forEach((sf, i) => {
-      make('text', { class: 'ch-tick', x: L - 5, y: laneY(i) + lane / 2 + 3.5, 'text-anchor': 'end' }, svg, `SF${sf}`);
+      if (i % every === 0) make('text', { class: 'ch-tick', x: L - 5, y: laneY(i) + lane / 2 + 3.5, 'text-anchor': 'end' }, svg, `SF${sf}`);
       make('line', { class: 'ch-grid', x1: L, x2: L + PW, y1: laneY(i) + lane / 2, y2: laneY(i) + lane / 2 }, svg);
       for (const s of runs(rows, r => r.listen.includes(i))) if (s.k)
         bar(svg, s.from, s.to, laneY(i) + 1, lane - 2, { class: 'ch-listen', style: `fill:${sfVar(sf)}` });
     });
     for (const s of apart) bar(svg, s.from, s.to, top, k * lane, { class: 'ch-apart' }, 2);
     for (const s of runs(rows, r => r.p))
-      bar(svg, s.from, s.to, laneY(s.k) + lane / 2 - 3, 6, { style: `fill:${sfVar(c.ladder[s.k])}` });
+      bar(svg, s.from, s.to, laneY(s.k) + (lane - thick) / 2, thick, { style: `fill:${sfVar(c.ladder[s.k])}` });
     let free = 0;                                // label as many stretches as fit without touching
     for (const s of apart) {
       bar(svg, s.from, s.to, top - 3, 3, { class: 'ch-bad' }, 3);
       const px = Math.min(x(s.from), L + PW - 62);
       if (px >= free) { make('text', { class: 'ch-badtext', x: px, y: top - 5 }, svg, 'Out of step'); free = px + 90; }
     }
+    gutterTitle(svg, 'SF in use');
     overlay(svg);
   }
 
-  function packetPanel() {
-    const { rows } = view.run, H = 56, base = 40, y = v => base - v * 34;
+  function packetPanel(height) {
+    const { rows } = view.run, H = height ?? 56, base = fit ? H - 7 : 40, ph = fit ? base - 5 : 34;
+    const y = v => base - v * ph;
     const few = n <= 40;
     const lostReports = few && rows.some(r => r.report === 'lost');
     const svg = panel('DATA received', H, {
-      cls: 'ch-packets',
-      legend: [{ key: 'got', text: 'Share of packets sent' },
+      cls: 'ch-chart ch-packets',
+      legend: [{ key: 'got', text: 'Share of packets sent', low: true },
                ...(has(r => r.received === 0) ? [{ key: 'apart', text: 'Blackout: none received' }] : []),
                ...(lostReports ? [{ text: '✕ REPORT lost' }] : [])],
     });
-    yAxis(svg, [0, 0.5, 1], y, v => `${v * 100}%`);
+    yAxis(svg, ph >= 26 ? [0, 0.5, 1] : ph >= 11 ? [0, 1] : [1], y, v => `${v * 100}%`);
     const bin = Math.max(1, Math.ceil(n / PW));
     for (let i = 0; i < n; i += bin) {
       const part = rows.slice(i, i + bin), sent = part.reduce((a, r) => a + r.packets.length, 0);
@@ -208,21 +234,25 @@ export function createCharts(el, { onSeek } = {}) {
       if (share) make('rect', { class: 'ch-got', x: x(i) + gap, y: y(share), width: Math.max(0.6, w - 2 * gap), height: base - y(share) }, svg);
     }
     for (const s of runs(rows, r => r.received === 0)) if (s.k)
-      bar(svg, s.from, s.to, base + 3, 8, { class: 'ch-bad' }, 1.5);
+      bar(svg, s.from, s.to, base + (fit ? 2 : 3), fit ? 5 : 8, { class: 'ch-bad' }, 1.5);
     if (lostReports) rows.forEach((r, i) => {
-      if (r.report === 'lost') make('text', { class: 'ch-label', x: x(i + 0.5), y: H - 1, 'text-anchor': 'middle' }, svg, '✕');
+      if (r.report === 'lost') make('text', { class: 'ch-label', x: x(i + 0.5), y: fit ? base - 1 : H - 1, 'text-anchor': 'middle' }, svg, '✕');
     });
+    gutterTitle(svg, 'DATA received');
     overlay(svg);
   }
 
-  function trackPanel(title, values, scale, peak, label) {
-    const { rows, c, track } = view.run, H = 86, base = H - 6, end = rows[n - 1].t;
-    const max = peak.v / scale || 1, step = niceStep(max * 1.25, 3), top = Math.ceil(max * 1.22 / step) * step;
-    const y = v => base - v / scale / top * (base - 8);
-    const svg = panel(title, H, { cls: 'ch-track' });
+  function trackPanel(title, values, scale, peak, label, height) {
+    const { rows, c, track } = view.run, H = height ?? 86, base = H - (fit ? 4 : 6), end = rows[n - 1].t;
+    const ph = base - (fit ? 6 : 8), max = peak.v / scale || 1;
+    // Fit mode keeps the scale tight and only picks tick steps that leave room for their labels.
+    const step = niceStep(max * 1.25, fit ? Math.max(1.5, Math.min(4, ph / 13)) : 3);
+    const top = fit ? max * 1.2 : Math.ceil(max * 1.22 / step) * step;
+    const y = v => base - v / scale / top * ph;
+    const svg = panel(title, H, { cls: 'ch-chart ch-track' });
     const ticks = [];
     for (let i = 0; i * step <= top + step / 2; i++) ticks.push(i * step);
-    yAxis(svg, ticks, v => base - v / top * (base - 8), v => String(+v.toFixed(2)));
+    yAxis(svg, ticks.filter(v => v <= top + 1e-9), v => base - v / top * ph, v => String(+v.toFixed(2)));
 
     // Keep the low and high of every half pixel, so short peaks survive.
     const pts = [[0, 0]];
@@ -249,17 +279,18 @@ export function createCharts(el, { onSeek } = {}) {
       const w = text.getComputedTextLength();
       text.setAttribute('x', Math.max(L + 2, px + 6 + w > L + PW ? px - 6 - w : px + 6));
     }
+    gutterTitle(svg, title);
     overlay(svg);
   }
 
   function axisPanel() {
-    const { rows, c } = view.run, svg = panel(null, 32, { shade: false, cls: 'ch-axis' });
+    const { rows, c } = view.run, svg = panel(null, fit ? AXIS_H : 32, { shade: false, cls: 'ch-axis' });
     make('line', { class: 'ch-base', x1: L, x2: L + PW, y1: 9, y2: 9 }, svg);
     const first = -c.padS, last = (n - 1) * c.cycleS - c.padS, step = timeStep(n * c.cycleS, Math.max(3, PW / 55));
     for (let t = Math.ceil(first / step) * step; t <= last + 1e-9; t += step) {
       const px = xt(t + c.padS);
       make('line', { class: 'ch-base', x1: px, x2: px, y1: 9, y2: 13 }, svg);
-      make('text', { class: 'ch-tick', x: px, y: 24, 'text-anchor': px > W - 16 ? 'end' : px < L + 12 ? 'start' : 'middle' }, svg, minus(+t.toFixed(2)));
+      make('text', { class: 'ch-tick', x: px, y: fit ? 23 : 24, 'text-anchor': px > W - 16 ? 'end' : px < L + 12 ? 'start' : 'middle' }, svg, minus(+t.toFixed(2)));
     }
     for (const key of Object.keys(view.faults ?? {})) {
       const i = +key;
@@ -269,35 +300,74 @@ export function createCharts(el, { onSeek } = {}) {
     }
     overlay(svg, 9);                             // leave the time labels undimmed
     const foot = make('div', { class: 'ch-foot' }, plots);
+    const faults = Object.keys(view.faults ?? {}).length ? '▲ Losses and faults you added' : '';
+    const faded = 'Faded: what happens if nothing changes';
+    if (fit) {                                   // one line, most important first, cut off at the end
+      make('text', { class: 'ch-tick', x: 0, y: 23 }, svg, 'T+, s');
+      if (faults) keys.push({ text: faults });
+      keys.sort((a, b) => !!a.low - !!b.low);
+      for (const item of [...keys, { text: faded }]) legendItem(foot, item);
+      return;
+    }
     make('span', {}, foot, 'Seconds from liftoff (T+)');
-    if (Object.keys(view.faults ?? {}).length) make('span', {}, foot, '▲ Losses and faults you added');
-    make('span', {}, foot, 'Faded: what happens if nothing changes');
+    if (faults) make('span', {}, foot, faults);
+    make('span', {}, foot, faded);
+  }
+
+  // Fit mode: share what the phase names, axis, foot and notes leave among the charts.
+  function share(names) {
+    const notes = names.filter(name => name.endsWith('Note')).length;
+    const charts = names.length - notes;
+    const free = tall - PHASES_H - AXIS_H - FOOT_H - notes * (NOTE_H + GAP) - charts * GAP;
+    const out = {}, on = name => names.includes(name);
+    const split = (a, b, part, total) => {
+      if (on(a) && on(b)) { out[a] = Math.round(total * part); out[b] = total - out[a]; }
+      else if (on(a) || on(b)) out[on(a) ? a : b] = total;
+    };
+    if (on('sf')) {
+      const lanes = view.run.c.ladder.length * 11 + 14;
+      out.sf = !on('height') ? Math.round(free * 0.6)
+        : Math.min(Math.round(Math.max(lanes, free * 0.36)), free - 44); // leave the other two usable
+      if (!on('height')) out.data = free - out.sf;
+      else split('height', 'data', 0.6, free - out.sf);
+    } else split('margin', 'speed', 0.65, free);
+    return out;
   }
 
   function build() {
     const { rows, c, track } = view.run;
-    n = rows.length; PW = Math.max(10, W - L - R); overlays = [];
+    n = rows.length; L = fit ? 92 : 38; PW = Math.max(10, W - L - R); overlays = []; keys = [];
     plots.textContent = '';
     phaseHeader();
     const more = !!view.moreCharts, flies = rows[n - 1].t > c.padS;
-    if (!flies) note(`${more ? 'Height and speed' : 'Height'}: the rocket stays on the pad for all of these cycles.`);
-    else {
+    const main = !fit || !more, extra = more;    // fit swaps the two sets; stacked mode adds the second
+    const names = [];
+    if (main) names.push(flies ? 'height' : 'heightNote', 'sf', 'data');
+    if (extra) names.push(view.script ? 'marginNote' : 'margin');
+    if (extra && flies) names.push('speed');
+    if (extra && !flies && !main) names.push('speedNote');
+    const size = fit ? share(names) : {};
+
+    if (main && !flies) note(fit || !more ? 'Height: the rocket stays on the pad for all of these cycles.'
+      : 'Height and speed: the rocket stays on the pad for all of these cycles.');
+    if (main && flies) {
       const km = track.apogeeM >= 2000;
       trackPanel(`Height, ${km ? 'km' : 'm'}`, track.H, km ? 1000 : 1,
-        { t: c.padS + track.apogeeT, v: track.apogeeM }, `Apogee ${dist(track.apogeeM)}`);
+        { t: c.padS + track.apogeeT, v: track.apogeeM }, `Apogee ${dist(track.apogeeM)}`, size.height);
     }
-    sfPanel();
-    packetPanel();
-    if (more) {
-      if (view.script) note('Link margin is not shown. This script replaces the radio channel with a perfect one, so only the scripted losses drop anything.');
-      else marginPanel();
+    if (main) { sfPanel(size.sf); packetPanel(size.data); }
+    if (extra) {
+      if (view.script) note(fit ? 'Link margin is not shown: this script uses a perfect radio channel.'
+        : 'Link margin is not shown. This script replaces the radio channel with a perfect one, so only the scripted losses drop anything.');
+      else marginPanel(size.margin);
     }
-    if (more && flies) {
+    if (extra && flies) {
       let k = 0;
       for (let i = 0; i < track.T.length && track.T[i] <= track.apogeeT; i++) if (track.V[i] > track.V[k]) k = i;
       trackPanel('Speed, m/s', track.V, 1, { t: c.padS + track.T[k], v: track.maxSpeed },
-        `Top ${num(track.maxSpeed)} m/s, Mach ${num(track.maxMach, 1)}`);
+        `Top ${num(track.maxSpeed)} m/s, Mach ${num(track.maxMach, 1)}`, size.speed);
     }
+    if (names.includes('speedNote')) note('Speed: the rocket stays on the pad for all of these cycles.');
     axisPanel();
     plots.setAttribute('aria-valuemin', '0');
     plots.setAttribute('aria-valuemax', String(n - 1));
@@ -332,8 +402,16 @@ export function createCharts(el, { onSeek } = {}) {
     tip.hidden = false;
     const w = tip.offsetWidth, h = tip.offsetHeight;
     const left = px + 12 + w <= W ? px + 12 : px - 12 - w;
-    tip.style.left = `${Math.max(0, Math.min(W - w, left))}px`;
-    tip.style.top = `${Math.max(0, Math.min(plots.offsetHeight - h, py - h / 2))}px`;
+    let tx = Math.max(0, Math.min(W - w, left));
+    let ty = Math.max(0, Math.min(plots.offsetHeight - h, py - h / 2));
+    if (fit) {
+      // Fixed, so the element's overflow cannot clip it. A tip taller than the box sticks out above.
+      const box = root.getBoundingClientRect();
+      tx += box.left;
+      ty = Math.max(0, box.top + (h > tall ? tall - h : Math.max(0, Math.min(tall - h, py - h / 2))));
+    }
+    tip.style.left = `${tx}px`;
+    tip.style.top = `${ty}px`;
   }
 
   function hoverDraw() {
@@ -349,15 +427,20 @@ export function createCharts(el, { onSeek } = {}) {
 
   function render(v) {
     view = v;
-    const width = root.clientWidth;
-    if (!v?.run?.rows.length || !width) return;
+    const fitting = query.matches;
+    el.classList.toggle('ch-host', fitting);
+    root.classList.toggle('ch-fit', fitting);
+    const width = root.clientWidth, height = fitting ? el.clientHeight : 0;
+    if (!v?.run?.rows.length || !width || (fitting && !height)) return;
     const faults = Object.keys(v.faults ?? {}).join();
     const more = !!v.moreCharts;
-    if (built.run !== v.run || built.width !== width || built.faults !== faults || built.script !== v.script || built.more !== more) {
-      W = width;
+    if (built.run !== v.run || built.width !== width || built.height !== height || built.fit !== fitting
+      || built.faults !== faults || built.script !== v.script || built.more !== more) {
+      W = width; fit = fitting; tall = height;
       build();
-      built = { run: v.run, width, faults, script: v.script, more };
+      built = { run: v.run, width, height, fit, faults, script: v.script, more };
       if (hover && hover.i >= n) hover = null;
+      hoverDraw();
     }
     const px = x(Math.min(n, v.cycle + (v.frac ?? 1))), key = `${px.toFixed(1)}`;
     if (shown !== key) {
@@ -421,6 +504,11 @@ export function createCharts(el, { onSeek } = {}) {
   });
   plots.addEventListener('blur', () => { kbTip = false; hoverDraw(); });
 
-  new ResizeObserver(() => { if (view && root.clientWidth && root.clientWidth !== built.width) render(view); }).observe(root);
+  // Watch both: in fit mode the element's size leads (the root is out of flow), stacked the root's width.
+  const sizes = new ResizeObserver(() => {
+    if (view && root.clientWidth && (root.clientWidth !== built.width || (query.matches && el.clientHeight !== built.height))) render(view);
+  });
+  sizes.observe(root); sizes.observe(el);
+  query.addEventListener('change', () => { if (view) render(view); });
   return { render };
 }

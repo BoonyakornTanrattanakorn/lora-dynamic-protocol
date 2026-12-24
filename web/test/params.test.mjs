@@ -1,11 +1,11 @@
 // params.test.mjs: URL round trips, hostile input and every validation rule.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULTS, RANDOMNESS, FLIGHTS, SCRIPTS } from './config.js';
-import { GROUPS, validate, encodeHash, decodeHash, derived } from './params.js';
-import { rng } from './random.js';
-import { packetsPerCycle } from './protocol.js';
-import { runFlight } from './sim.js';
+import { DEFAULTS, RANDOMNESS, FLIGHTS, SCRIPTS } from '../js/sim/config.js';
+import { GROUPS, validate, encodeHash, decodeHash, derived } from '../js/params.js';
+import { rng } from '../js/sim/random.js';
+import { packetsPerCycle } from '../js/sim/protocol.js';
+import { runFlight } from '../js/sim/sim.js';
 
 const D = DEFAULTS;
 const fields = GROUPS.flatMap(g => g.fields);

@@ -1,6 +1,6 @@
 // Settings form and the "Lose packets" panel. Both only report intentions; app.js owns the state.
 import { GROUPS, derived } from './params.js';
-import { horizon } from './channel.js';
+import { horizon } from './sim/channel.js';
 
 const SFS = [7, 8, 9, 10, 11, 12];
 // A slider only where dragging through the range is a sensible way to explore.
@@ -22,8 +22,58 @@ export const distance = m => !Number.isFinite(m) ? '–' : m < 1000 ? `${fmt(m)}
 export const fixButton = (fix, apply) => fix
   ? h('button', { type: 'button', onclick: () => apply(fix.changes) }, fix.label) : null;
 
+// A row of tabs over panes that already exist. onSelect also hears a press on the tab that is already open.
+export function createTabs(bar, { label, tabs, onSelect = () => {} }) {
+  const list = tabs.map(([id, title, pane]) => {
+    const badge = h('span', { className: 'badge', hidden: true });
+    const tab = h('button', { type: 'button', role: 'tab', id: `tab-${id}`, 'aria-controls': pane.id,
+      onclick: () => { const again = current === id; select(id); onSelect(id, again); } }, title, badge);
+    pane.setAttribute('role', 'tabpanel');
+    pane.setAttribute('aria-labelledby', tab.id);
+    return { id, tab, pane, badge };
+  });
+  let current = null;
+  function select(id) {
+    current = id;
+    for (const t of list) {
+      const on = t.id === id;
+      t.tab.setAttribute('aria-selected', on);
+      t.tab.tabIndex = on ? 0 : -1;
+      t.pane.hidden = !on;
+    }
+  }
+  bar.classList.add('tabs');
+  bar.setAttribute('role', 'tablist');
+  bar.setAttribute('aria-label', label);
+  bar.append(...list.map(t => t.tab));
+  bar.addEventListener('keydown', e => {
+    const at = list.findIndex(t => t.id === current), n = list.length;
+    const to = { ArrowRight: (at + 1) % n, ArrowLeft: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    select(list[to].id);
+    onSelect(list[to].id, false);
+    list[to].tab.focus();
+  });
+  select(list[0].id);
+  return {
+    select,
+    get current() { return current; },
+    // A small count on a tab, such as the errors behind it.
+    badge(id, n, kind) {
+      const { badge } = list.find(t => t.id === id);
+      badge.hidden = !n;
+      badge.className = `badge ${kind}`;
+      badge.replaceChildren(...(n ? [String(n), h('span', { className: 'sr' }, ` ${kind}${n > 1 ? 's' : ''}`)] : []));
+    },
+  };
+}
+
 // ---- settings ----
-export function createSettings(root, { onChange, tools = {} }) {
+const SHORT = { ground: 'Ground', randomness: 'Random' };      // tab names; the rest use their own title
+const HELP = 'Point at a setting to see what it does. A change restarts the flight and clears your losses.';
+
+export function createSettings(root, { onChange, onReset, onShow = () => {}, tools = {} }) {
   const fields = new Map(), groups = [];
   let timer = 0, pending = {};
   const flush = () => { clearTimeout(timer); const p = pending; pending = {}; if (Object.keys(p).length) onChange(p); };
@@ -39,12 +89,12 @@ export function createSettings(root, { onChange, tools = {} }) {
       change(f.key, boxes.filter(b => b.checked).map(b => +b.value).reverse().sort((a, b) => b - a), true) }));
     const body = h('tbody'), msg = h('div', { className: 'msg', id: `msg-${f.key}` });
     const el = h('div', { className: 'ladder field' },
-      h('div', {},
-        h('fieldset', {}, h('legend', {}, f.label), ...boxes.map((b, i) => h('label', {}, b, `SF${SFS[i]}`))),
-        h('p', { className: 'note' }, f.help ?? ''), msg),
-      h('div', { className: 'scroll' }, h('table', {},
-        h('thead', {}, h('tr', {}, ...['SF', 'Airtime per DATA packet', 'DATA packets per cycle', 'Sensitivity']
-          .map(t => h('th', { scope: 'col' }, t)))), body)));
+      h('fieldset', { 'aria-describedby': `help-${f.key} msg-${f.key}` }, h('legend', {}, f.label),
+        ...boxes.map((b, i) => h('label', {}, b, SFS[i]))),
+      h('span', { className: 'sr', id: `help-${f.key}` }, f.help ?? ''), msg,
+      h('table', {}, h('thead', {}, h('tr', {}, ...[['SF', 'Spreading factor'], ['Airtime', 'Airtime of one DATA packet'],
+        ['Per cycle', 'DATA packets in one cycle'], ['Sensitivity', 'Weakest signal the receiver can still read']]
+        .map(([t, title]) => h('th', { scope: 'col', title }, t)))), body));
     return { el, msg, set(c) {
       const list = Array.isArray(c.ladder) ? c.ladder : [];
       boxes.forEach(b => b.checked = list.includes(+b.value));
@@ -60,7 +110,7 @@ export function createSettings(root, { onChange, tools = {} }) {
     if (f.type === 'ladder') return ladderField(f);
     const id = `f-${f.key}`, msg = h('div', { className: 'msg', id: `msg-${f.key}` });
     let input, range = null, set;
-    const aria = { id, 'aria-describedby': `msg-${f.key}` };
+    const aria = { id, 'aria-describedby': `help-${f.key} msg-${f.key}` };
     if (f.type === 'bool') {
       input = h('input', { ...aria, type: 'checkbox', onchange: () => change(f.key, input.checked, true) });
       set = v => input.checked = !!v;
@@ -85,30 +135,52 @@ export function createSettings(root, { onChange, tools = {} }) {
         if (range && document.activeElement !== range) range.value = v;
       };
     }
-    const el = h('div', { className: 'field' },
+    const el = h('div', { className: `field ${f.type}` },
       h('label', { htmlFor: id }, f.label),
-      h('div', { className: 'control' }, input, f.unit ? h('span', { className: 'note' }, f.unit) : null, range),
-      h('span', { className: 'note' }, f.help ?? ''), msg);
+      h('div', { className: 'control' }, range, input, f.type === 'number' ? h('span', { className: 'unit' }, f.unit) : null),
+      h('span', { className: 'sr', id: `help-${f.key}` }, f.help ?? ''), msg);
     return { el, msg, set: c => set(c[f.key]) };
   }
 
+  // Each group is a tab. Its advanced settings replace the basic ones instead of adding to the height.
+  const bar = h('div'), panes = h('div', { className: 'panes' });
+  const help = h('p', { className: 'note help', 'aria-hidden': 'true' }, HELP);
+  const swap = h('button', { type: 'button', id: 'swap', onclick: () => advanced(open(), !open().advanced) });
+  const reset = h('button', { type: 'button', id: 'reset', onclick: () => onReset() }, 'Reset settings');
   for (const g of GROUPS) {
     const main = [], extra = [];
     for (const f of g.fields) {
       if (f.key === 'randomness') continue;           // the level control is passed in as a tool
       const made = field(f);
+      const explain = () => { help.textContent = f.help ?? HELP; };
+      made.el.addEventListener('pointerover', explain);
+      made.el.addEventListener('focusin', explain);
       fields.set(f.key, made);
       (f.advanced ? extra : main).push(made);
     }
-    const count = h('span', { className: 'note' }), facts = h('dl', { className: 'facts' });
-    const more = extra.length ? h('details', { className: 'more' }, h('summary', {}, 'More'),
-      h('div', { className: 'fields' }, ...extra.map(x => x.el))) : null;
-    const el = h('details', {}, h('summary', {}, g.title, count),
-      h('div', { className: 'body' }, tools[g.id], h('div', { className: 'fields' }, ...main.map(x => x.el)), more,
-        g.id === 'flight' || g.id === 'ground' ? facts : null));
-    root.append(el);
-    groups.push({ id: g.id, el, more, extra, members: [...main, ...extra], count, facts });
+    const facts = h('dl', { className: 'facts', hidden: g.id !== 'flight' && g.id !== 'ground' });
+    const basic = h('div', {}, tools[g.id], ...main.map(x => x.el), facts), more = h('div', { hidden: true }, ...extra.map(x => x.el));
+    const el = h('div', { id: `group-${g.id}` }, basic, more);
+    panes.append(el);
+    groups.push({ id: g.id, title: g.title, el, basic, more, extra, members: [...main, ...extra], facts, advanced: false });
   }
+  panes.addEventListener('pointerleave', () => { if (!panes.contains(document.activeElement)) help.textContent = HELP; });
+  const tabs = createTabs(bar, { label: 'Setting groups', tabs: groups.map(g => [g.id, SHORT[g.id] ?? g.title, g.el]),
+    onSelect: () => { help.textContent = HELP; foot(); } });
+  root.append(bar, panes, h('div', { className: 'foot' }, swap, reset), help);
+  function open() { return groups.find(g => g.id === tabs.current); }
+  function foot() {
+    const g = open();
+    swap.hidden = !g.extra.length;
+    swap.textContent = `${g.advanced ? 'Basic' : 'Advanced'} ${g.title.toLowerCase()} settings`;
+  }
+  function advanced(g, on) {
+    g.advanced = on;
+    g.basic.hidden = on;
+    g.more.hidden = !on;
+    foot();
+  }
+  foot();
 
   const shown = new Set();
   return {
@@ -133,14 +205,13 @@ export function createSettings(root, { onChange, tools = {} }) {
       for (const g of groups) {
         const count = list => list.filter(e => g.members.includes(fields.get(e.key))).length;
         const ne = count(check.errors), nw = count(check.warnings);
-        g.count.textContent = [ne && `${ne} error${ne > 1 ? 's' : ''}`, nw && `${nw} warning${nw > 1 ? 's' : ''}`].filter(Boolean).join(', ');
-        // Open a section once when a new error appears in it, then leave it to the visitor.
+        tabs.badge(g.id, ne || nw, ne ? 'error' : 'warning');
+        // Go to a new error once, then leave the choice of tab to the visitor.
         const fresh = [...bad].filter(k => !shown.has(k) && g.members.includes(fields.get(k)));
         if (fresh.length) {
-          g.el.open = true;
-          const outer = root.closest('details');
-          if (outer) outer.open = true;
-          if (fresh.some(k => g.extra.includes(fields.get(k)))) g.more.open = true;
+          tabs.select(g.id);
+          advanced(g, fresh.some(k => g.extra.includes(fields.get(k))));
+          onShow();
         }
       }
       shown.clear();
@@ -153,34 +224,35 @@ export function createSettings(root, { onChange, tools = {} }) {
         ...list.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))));
       set('flight', [
         ['Top speed', `${fmt(track.maxSpeed)} m/s`], ['Top Mach', fmt(track.maxMach, 2)],
-        ['Peak acceleration', `${fmt(track.maxG, 1)} g`], ['Liftoff thrust to weight', fmt(track.liftoffTW, 1)],
-        ['Flight time', `${fmt(track.landT)} s`], ['Lands downrange of the pad', distance(track.landX)],
+        ['Peak acceleration', `${fmt(track.maxG, 1)} g`], ['Thrust to weight', fmt(track.liftoffTW, 1)],
+        ['Flight time', `${fmt(track.landT)} s`], ['Lands from the pad', distance(track.landX)],
         ['Motor impulse', `${fmt(track.impulse)} N·s`],
       ]);
-      set('ground', [['Radio horizon to the landed rocket',
+      set('ground', [['Horizon to the landed rocket',
         c.curvature ? distance(horizon(c.gsHeightM, c.landedAntM)) : 'none (flat Earth)'],
-      ['Landed rocket from the ground station', distance(Math.abs(c.padDistM + track.landX))]]);
+      ['Landed rocket is away', distance(Math.abs(c.padDistM + track.landX))]]);
     },
   };
 }
 
 // ---- lose packets ----
-const LOST = [['data', 'DATA from the rocket'], ['report', 'REPORT from the ground station'], ['both', 'Both']];
+const LOST = [['data', 'DATA'], ['report', 'REPORT'], ['both', 'Both']];
 const share = v => `${Math.round(v * 100)}%`;
 
-export function createFaults(root, { scripts, onLose, onSwitchLose, onForce, onRemove, onClear, onRule9, onSeek }) {
+export function createFaults(root, experiments, { scripts, onLose, onSwitchLose, onForce, onRemove, onClear, onRule9, onSeek }) {
   const radios = LOST.map(([value]) => h('input', { type: 'radio', name: 'lose-what', value, checked: value === 'both' }));
   const how = h('select', { id: 'lose-how' }, ...[0.25, 0.5, 0.75, 1].map(v => h('option', { value: v }, v < 1 ? share(v) : 'All')));
   how.value = '1';
   const count = h('input', { type: 'number', min: 1, max: 20, step: 1, value: 5, id: 'lose-n' });
   const btn = (text, fn, id, className = '') => h('button', { type: 'button', id, className, onclick: fn }, text);
   const lose = btn('Lose packets', () => onLose(), 'lose-packets', 'primary');
-  const message = h('p', { className: 'note', role: 'status', id: 'fault-msg' });
+  const message = h('p', { className: 'note say', role: 'status', id: 'fault-msg' });
+  const said = h('p', { className: 'note say', role: 'status' });     // the same message, for the Experiments tab
 
   const storyHead = h('p', { className: 'note' });
   const lines = h('ol', { className: 'story', role: 'log', 'aria-label': 'What happened' });
   const chips = h('ul', { className: 'chips', 'aria-label': 'Your faults' });
-  const clear = btn('Clear all', onClear, 'clear-faults');
+  const clear = btn('Clear losses', onClear, 'clear-faults');
 
   const switchLose = btn('Lose the REPORT during a switch', onSwitchLose, 'lose');
   const forceSel = h('select', { id: 'force-sf' });
@@ -188,32 +260,34 @@ export function createFaults(root, { scripts, onLose, onSwitchLose, onForce, onR
   const rule9 = h('input', { type: 'checkbox', id: 'rule9', onchange: () => onRule9(rule9.checked) });
 
   root.append(
-    h('h2', { id: 'h-break' }, 'Lose packets'),
-    h('p', { className: 'note' }, 'Make packets disappear on purpose, then watch the two sides find each other again.'),
+    h('p', { className: 'note' }, 'Make packets disappear on purpose, then watch both sides find each other again. The rocket sends DATA; the ground station answers with a REPORT.'),
     h('div', { className: 'lose' },
-      h('fieldset', {}, h('legend', {}, 'What gets lost'),
-        ...radios.map((r, i) => h('label', {}, r, LOST[i][1]))),
-      h('label', { className: 'inline', title: 'Below All, each packet is lost with this chance.' }, 'How many', how),
-      h('span', { className: 'inline' }, h('label', { htmlFor: 'lose-n' }, 'For'), count, 'cycles'),
+      h('fieldset', {}, h('legend', {}, 'Lose'), ...radios.map((r, i) => h('label', {}, r, LOST[i][1]))),
+      h('div', { className: 'inline' },
+        h('label', { className: 'inline', title: 'Below All, each packet is lost with this chance.' }, 'How many', how),
+        h('label', { htmlFor: 'lose-n' }, 'for'), count, 'cycles'),
       lose),
     message,
     h('div', { id: 'recovery' }, h('h3', {}, 'What happened'), storyHead, lines),
-    chips,
-    h('details', { id: 'more-faults' }, h('summary', {}, 'More experiments'),
-      h('div', { className: 'body' },
-        h('div', { className: 'faults' }, switchLose,
-          h('span', { className: 'inline' }, force, h('label', { htmlFor: 'force-sf' }, 'to'), forceSel)),
-        h('p', { className: 'note' }, 'Losing the REPORT during a switch means the ground station asks for another SF and only one side knows about it. A forced switch can be refused: the ground station must hear the rocket to answer.'),
-        h('label', { className: 'check' }, rule9,
-          h('span', {}, h('strong', {}, 'Rule 9: '), 'the ground station listens on every SF the rocket could be on. ',
-            h('span', { className: 'note' }, 'Turn it off and it listens only on the SF it last asked for. Lose a REPORT during a switch and the two stop hearing each other until both fall back to HOME, the slowest SF.'))),
-        h('h3', { id: 'lbl-script' }, 'Scripted examples'),
-        h('p', { className: 'note' }, 'Forced switches on a perfect channel, 12 cycles.'),
-        h('div', { className: 'seg', id: 'scripts', role: 'group', 'aria-labelledby': 'lbl-script' }, ...scripts))));
+    chips);
+  experiments.append(
+    h('h3', {}, 'Break a switch'),
+    h('p', { className: 'note' }, 'The ground station asks for another SF, but the REPORT that says so is lost. Only one side knows about the switch.'),
+    switchLose,
+    h('h3', {}, 'Force a switch'),
+    h('p', { className: 'note' }, 'It can be refused: the ground station must hear the rocket to answer.'),
+    h('span', { className: 'inline' }, force, h('label', { htmlFor: 'force-sf' }, 'to'), forceSel),
+    h('h3', {}, 'Turn rule 9 off'),
+    h('label', { className: 'check' }, rule9, h('span', {}, 'The ground station listens on every SF the rocket could be on')),
+    h('p', { className: 'note' }, 'Without it, the ground station listens only on the SF it last asked for. Lose a REPORT during a switch and the two stop hearing each other until both fall back to HOME, the slowest SF.'),
+    h('h3', { id: 'lbl-script' }, 'Scripted examples'),
+    h('p', { className: 'note' }, 'Forced switches on a perfect channel, 12 cycles.'),
+    h('div', { className: 'seg', id: 'scripts', role: 'group', 'aria-labelledby': 'lbl-script' }, ...scripts),
+    said);
 
   let ladderKey = '', storyKey = '', current = null;
   return {
-    say: text => message.textContent = text,
+    say(text) { message.textContent = said.textContent = text; },
     // What the panel is set to lose: the inject for one cycle and the number of cycles.
     choice() {
       const what = radios.find(r => r.checked).value, value = how.value === '1' ? true : +how.value;
@@ -232,6 +306,7 @@ export function createFaults(root, { scripts, onLose, onSwitchLose, onForce, onR
             h('span', { className: 'at' }, `Cycle ${s.cycle}`), h('span', {}, s.text)))));
         storyKey = key;
         current = null;
+        lines.scrollTop = lines.scrollHeight;          // the newest line is the interesting one
       }
       if (current !== cycle) {
         current = cycle;

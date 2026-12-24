@@ -1,11 +1,11 @@
 // timeline.js: the main view. A canvas strip of recent cycles, and the selected cycle enlarged.
-import { cycleLayout } from './sim.js';
-import { sensitivity } from './protocol.js';
+import { cycleLayout } from './sim/sim.js';
+import { sensitivity } from './sim/protocol.js';
 import { explain } from './explain.js';
 
 // Canvas rows, CSS px from the top.
-const H = 272, HEAD = 15, TAG = 31, ROCKET = 47, SENT = 63, BASE = 108, FULL = 36, GAP = 132,
-  GROUND = 160, CHIPS = 167, RBASE = 214, RFULL = 24, STATUS = 228;
+const H = 246, HEAD = 13, ROCKET = 31, SENT = 46, BASE = 90, FULL = 36, GAP = 112,
+  GROUND = 137, CHIPS = 144, RBASE = 191, RFULL = 24, STATUS = 204;
 const SLIDE = 0.15;                              // share of a cycle spent scrolling to the next
 const RESULT = {
   ok: 'arrived', lost: 'lost', scan: 'missed while the ground station was scanning several SFs',
@@ -148,12 +148,10 @@ export function createTimeline(el, { onSelect } = {}) {
     }
     line(x + 0.5, 0, x + 0.5, H, 'line');
     text(`Cycle ${row.cycle}`, x + 6, HEAD + 1, { color: 'ink-2' });
-    let tx = x + 6;
-    if (!row.header.confirmed) {
-      text('Trial', tx, TAG + 1, { bold: true });
-      tx += ctx.measureText('Trial').width + 10;
-    }
-    if (done && row.events.includes('confirmed')) text('✓ Confirmed', tx, TAG + 1, { color: 'good-ink', bold: true });
+    // The trial tag shares the line with the cycle number, at the column's right edge.
+    const tag = { align: 'right', bold: true };
+    if (done && row.events.includes('confirmed')) text('✓ Confirmed', x + cw - 5, HEAD + 1, { ...tag, color: 'good-ink' });
+    else if (!row.header.confirmed) text('Trial', x + cw - 5, HEAD + 1, tag);
 
     ctx.fillStyle = color;
     ctx.fillRect(x + 6, SENT - 9, 9, 9);
@@ -218,7 +216,7 @@ export function createTimeline(el, { onSelect } = {}) {
     else if (has('ground-home')) items.push(['Ground back to HOME', { bold: true }]);
     if (has('trial-failed')) items.push(['Trial failed', { color: 'critical-ink' }]);
     if (has('trial-rejected')) items.push(['Trial rejected', {}]);
-    items.slice(0, 4).forEach(([s, o], i) => text(s, x + 6, STATUS + i * 13, { max: cw - 10, ...o }));
+    items.slice(0, 4).forEach(([s, o], i) => text(s, x + 6, STATUS + i * 12.5, { max: cw - 10, ...o }));
   }
 
   // While there is still room on the right (the start of a run), say what both sides do next.
@@ -280,7 +278,7 @@ export function createTimeline(el, { onSelect } = {}) {
   }
 
   function drawLegend() {
-    const glyph = body => `<svg viewBox="0 0 12 22" width="15" height="27" aria-hidden="true">${body}</svg>`;
+    const glyph = body => `<svg viewBox="0 0 12 22" width="13" height="24" aria-hidden="true">${body}</svg>`;
     const line = 'stroke="currentColor" fill="none"';
     const base = `<path d="M0 16.5H12" ${line} opacity=".5"/>`;
     // Only the shapes this run actually draws, from the whole run so nothing moves during playback.
@@ -371,14 +369,14 @@ function tables(row, c) {
     ['Spin dropout', -row.ch.nullLoss, 'dB'],
     ['Received power', 0, 'dBm', true, true],
     ['Noise rise', -row.ch.noiseDown, 'dB'],
-    [`Subtract sensitivity of ${sf}<br><small>${num(sens)} dBm</small>`, -sens, 'dB', true],
+    [`Subtract sensitivity of ${sf} <small>${num(sens)} dBm</small>`, -sens, 'dB', true],
     ['DATA margin', 0, 'dB', true, true],
   ];
   const up = [
     ['Received power', row.rssi, 'dBm', true],
     ['Rocket receiver offset', c.uplinkOffsetDb, 'dB'],
     ['Noise rise at the rocket', -row.ch.noiseUp, 'dB'],
-    [`Subtract sensitivity of ${sf}<br><small>${num(sens)} dBm</small>`, -sens, 'dB', true],
+    [`Subtract sensitivity of ${sf} <small>${num(sens)} dBm</small>`, -sens, 'dB', true],
     ['REPORT margin', 0, 'dB', true, true],
   ];
   return `<table class="tl-budget"><caption>Link budget for DATA</caption><tbody>${budget(data)}</tbody></table>
@@ -407,17 +405,35 @@ function facts(row, c) {
   ]);
 }
 
-export function createDetail(el) {
+export function createDetail(el, { onStep } = {}) {
   el.classList.add('tl-detail');
+  // The host may add its own buttons to .tl-actions.
   el.innerHTML = `<h3 class="tl-head"></h3><p class="tl-explain"></p>
-    <details class="tl-inside" id="inside"><summary>Look inside this cycle</summary><div class="tl-plot" tabindex="0" role="group" aria-label="Packets in this cycle. Left and right arrows step through them."></div>
-    <p class="tl-readout" aria-live="polite"></p><p class="tl-note"></p><div class="tl-facts"></div><div class="tl-tables"></div></details>`;
+    <div class="tl-actions"><button type="button" class="tl-open" aria-haspopup="dialog">Look inside this cycle</button></div>
+    <dialog class="tl-inside" id="inside" aria-labelledby="inside-title">
+    <div class="dlg-head"><h3 class="tl-title" id="inside-title"></h3><button type="button" class="tl-prev">−1 cycle</button>
+    <button type="button" class="tl-next">+1 cycle</button><button type="button" class="dlg-close">Close</button></div>
+    <p class="tl-why"></p><div class="tl-plot" tabindex="0" role="group" aria-label="Packets in this cycle. Left and right arrows step through them."></div>
+    <p class="tl-readout" aria-live="polite"></p><p class="tl-note"></p><div class="tl-cols"><div class="tl-facts"></div><div class="tl-tables"></div></div></dialog>`;
   const $ = s => el.querySelector(s);
   const head = $('.tl-head'), why = $('.tl-explain'), plot = $('.tl-plot'), readout = $('.tl-readout'), note = $('.tl-note');
   const HINT = 'Point at or tap a packet to see what happened to it.';
-  const inside = $('.tl-inside');
+  const inside = $('.tl-inside'), title = $('.tl-title'), again = $('.tl-why'), prev = $('.tl-prev'), next = $('.tl-next');
   let view = null, key = '', lastRun = null, items = [], cursor = -1, built = 0;
   let headKey = '', headRun = null, headAt = 0;
+
+  $('.tl-open').onclick = () => { inside.showModal(); key = ''; lastRun = null; if (view) render(view); };
+  $('.dlg-close').onclick = () => inside.close();
+  prev.onclick = () => onStep?.(-1);
+  next.onclick = () => onStep?.(1);
+  // A click on the backdrop lands on the dialog itself, outside its box.
+  const outside = e => {
+    const r = inside.getBoundingClientRect();
+    return e.target === inside && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let pressed = false;
+  inside.addEventListener('pointerdown', e => { pressed = outside(e); });
+  inside.addEventListener('click', e => { if (pressed && outside(e)) inside.close(); });
 
   function svg(row, c, width) {
     const L = cycleLayout(row.sf, c), W = Math.max(240, width), sx = t => t / c.cycleS * (W - 2) + 1;
@@ -505,8 +521,8 @@ export function createDetail(el) {
     show(clamp(cursor + step, 0, items.length - 1));
   });
 
-  function render(next) {
-    view = next;
+  function render(latest) {
+    view = latest;
     const { run, selected, playing, detailed } = view, row = run.rows[selected];
     if (!row) return;
     const c = run.c;
@@ -515,9 +531,11 @@ export function createDetail(el) {
     if ((run !== headRun || headKey !== String(selected)) && !(run === headRun && hurried(headAt))) {
       headRun = run; headKey = String(selected); headAt = performance.now();
       const phase = { pad: 'on the pad', ascent: 'climbing', descent: 'descending', landed: 'landed' }[row.phase];
-      head.textContent = `Cycle ${row.cycle}, ${tPlus(row, c)}, ${phase}`;
-      why.textContent = explain(row, c);
+      head.textContent = title.textContent = `Cycle ${row.cycle}, ${tPlus(row, c)}, ${phase}`;
+      why.textContent = again.textContent = explain(row, c);
     }
+    prev.disabled = selected <= 0;
+    next.disabled = selected >= run.rows.length - 1;
     if (!inside.open) return;                        // nothing to draw, and no width to draw it at
     const width = plot.clientWidth, now = `${selected},${width}`;
     if (run === lastRun && now === key) return;
@@ -530,7 +548,6 @@ export function createDetail(el) {
     $('.tl-facts').innerHTML = facts(row, c);
     $('.tl-tables').innerHTML = tables(row, c);
   }
-  inside.addEventListener('toggle', () => { if (view) render(view); });
   new ResizeObserver(() => { if (view && !key.endsWith(`,${plot.clientWidth}`)) render(view); }).observe(plot);
   return { render };
 }

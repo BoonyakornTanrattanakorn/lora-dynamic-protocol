@@ -4,22 +4,26 @@
 const GAP = 12, EDGE = 8, PAD = 6;
 
 export function STEPS(api) {
+  const clear = () => api.tab(null);
+  const still = () => { api.pause(); api.tab(null); };
   return [
-    { target: '#status', title: 'The two radios', before: () => api.pause(),
+    { target: '#status', title: 'The two radios', before: still,
       text: 'SF, the spreading factor, is a radio setting: a higher number reaches further but sends less data. The rocket and the ground station must use the same SF, or they cannot hear each other.' },
-    { target: '#scenario, #playback', title: 'Play a flight',
+    { target: '#scenario, #playback', title: 'Play a flight', before: clear,
       text: 'Pick how high the rocket flies, then press Play. You can also move one cycle at a time or drag the slider.' },
-    { target: '#timeline', title: 'One column is one cycle', before: () => api.pause(),
+    { target: '#timeline', title: 'One column is one cycle', before: still,
       text: 'On top the rocket sends DATA (its measurements); below, the ground station answers with a REPORT that names the next SF. Click a column to select that cycle.' },
-    { target: '#detail', title: 'The selected cycle, in words', before: () => api.pause(),
-      text: 'This says in plain English what happened and why. Open “Look inside this cycle” for every packet and the signal numbers.' },
-    { target: '#break', follow: '#recovery', title: 'Lose some packets',
+    { target: '#detail', title: 'The selected cycle, in words', before: still,
+      text: 'This says in plain English what happened and why. Press “Look inside this cycle” for every packet and the signal numbers.' },
+    { target: '#flight-charts', title: 'The whole flight', before: clear,
+      text: 'Height, the SF in use and how much DATA got through, from start to end. Click a chart to jump to that moment.' },
+    { target: '#panel', title: 'Lose some packets', opens: true, before: () => api.tab('lose'),
       text: 'Press “Lose packets now” to throw packets away for a few cycles during the flight. “What happened” then tells, line by line, how the two radios find each other again.',
       action: { label: 'Lose packets now', run: () => api.losePackets() } },
-    { target: '#flight-charts', title: 'The whole flight',
-      text: 'Height, the SF in use and how much DATA got through, from start to end. Click a chart to jump to that moment.' },
-    { target: '#settings, #compare-box, #how, #limits, #related', title: 'When you want more',
-      text: 'Open Settings to change the radio and the flight. Below it: a comparison with a fixed SF, how the protocol works and what is left out.' },
+    { target: '#panel', title: 'Settings', opens: true, before: () => api.tab('settings'),
+      text: 'Pick a group, change a value, and the flight starts again. Point at a setting to read what it does.' },
+    { target: '.top-tools', title: 'When you want more', before: clear,
+      text: 'Compare shows whether adapting beats a fixed SF. More has how the protocol works, what is left out and related work.' },
   ];
 }
 
@@ -36,6 +40,12 @@ function box(selector) {
   return out;
 }
 
+// Whether the element, or something around it, stays put when the page scrolls.
+function fixed(e) {
+  for (; e; e = e.parentElement) if (getComputedStyle(e).position === 'fixed') return true;
+  return false;
+}
+
 function make(tag, cls, parent, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -46,13 +56,18 @@ function make(tag, cls, parent, text) {
 }
 
 export function createTour({ steps, onEnd }) {
-  let ui = null, index = -1, side = '', opener = null, startY = 0, raf = 0, grown = null;
+  let ui = null, index = -1, side = '', opener = null, startY = 0, raf = 0;
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const view = () => ({ vw: document.documentElement.clientWidth, vh: innerHeight });
   const phone = () => view().vw <= 600;
-  // Steps with an action stay docked, so nothing jumps when the page below the button grows.
-  const docked = () => phone() || !!steps[index].action;
+  // A step that opens its own target (the bottom sheet) counts even while the target is out of sight.
+  const present = s => !!box(s.target) || !!(s.opens && document.querySelector(s.target));
+  // The settings panel as a bottom sheet: the box must keep off it.
+  const inSheet = () => {
+    const e = document.querySelector(steps[index].target)?.closest('#panel');
+    return !!e && fixed(e);
+  };
 
   function build() {
     const root = make('div', 'tour', document.body);
@@ -85,13 +100,12 @@ export function createTour({ steps, onEnd }) {
     action.onclick = () => {
       steps[index].action.run();
       reveal();
-      grown = 0;
     };
     return { root, shades, ring, pop, title, text, action, count, skip, prev, next, room };
   }
 
   function seek(from, dir) {
-    for (let i = from; i >= 0 && i < steps.length; i += dir) if (box(steps[i].target)) return i;
+    for (let i = from; i >= 0 && i < steps.length; i += dir) if (present(steps[i])) return i;
     return -1;
   }
   function move(dir) {
@@ -103,10 +117,9 @@ export function createTour({ steps, onEnd }) {
   function show(i) {
     index = i;
     side = '';
-    grown = null;
     const step = steps[i];
     step.before?.();
-    const shown = steps.filter(s => box(s.target));
+    const shown = steps.filter(present);
     ui.title.textContent = step.title;
     ui.text.textContent = step.text;
     ui.action.hidden = !step.action;
@@ -125,11 +138,10 @@ export function createTour({ steps, onEnd }) {
   // Scroll the target into view, once per step (and after the action or a window resize).
   function reveal() {
     const r = box(steps[index].target);
-    if (!r) return place();
+    if (!r || fixed(document.querySelector(steps[index].target))) { side = ''; return place(); }
     const { vw, vh } = view(), height = r.bottom - r.top, ph = ui.pop.offsetHeight;
     let top;
-    if (steps[index].action) top = EDGE + PAD;
-    else if (phone()) top = Math.max(EDGE + PAD, (vh - ph - 2 * EDGE - height) / 2);
+    if (phone()) top = Math.max(EDGE + PAD, (vh - ph - 2 * EDGE - height) / 2);
     else if (height + GAP + ph + 2 * EDGE <= vh) top = (vh - height - GAP - ph) / 2;
     else if (Math.max(r.left, vw - r.right) >= ui.pop.offsetWidth + GAP + EDGE) top = Math.max(EDGE + PAD, (vh - height) / 2);
     else top = EDGE + PAD;
@@ -155,22 +167,23 @@ export function createTour({ steps, onEnd }) {
     ui.pop.classList.toggle('tour-phone', phone());
     const pw = ui.pop.offsetWidth, ph = ui.pop.offsetHeight;
     let at = null;
-    if (r && !docked()) {
+    if (r && !phone()) {
       for (const where of side ? [side, 'below', 'above', 'right', 'left'] : ['below', 'above', 'right', 'left']) {
         at = spot(where, r, pw, ph);
         if (at) { side = where; break; }
       }
     }
-    const dock = !at;
-    if (dock) at = phone() ? [EDGE, vh - ph - EDGE] : [vw - pw - EDGE, vh - ph - EDGE];
+    const dock = !at, high = dock && inSheet();
+    if (dock) at = [phone() ? EDGE : vw - pw - EDGE, high ? EDGE : vh - ph - EDGE];
     set(ui.pop, { left: at[0], top: at[1] });
 
     let hole = { left: vw / 2, top: vh / 2, right: vw / 2, bottom: vh / 2 };
     if (r) {
-      // On a phone the docked box is as wide as the page: light up only the part of the target above it.
+      // On a phone the docked box is as wide as the page: light up only the part of the target it leaves free.
       const covered = dock && phone();
       hole = { left: clamp(r.left - PAD, 0, vw), right: clamp(r.right + PAD, 0, vw),
-               top: clamp(r.top - PAD, 0, vh), bottom: clamp(r.bottom + PAD, 0, covered ? at[1] - EDGE : vh) };
+               top: clamp(r.top - PAD, covered && high ? at[1] + ph + EDGE : 0, vh),
+               bottom: clamp(r.bottom + PAD, 0, covered && !high ? at[1] - EDGE : vh) };
       hole.bottom = Math.max(hole.top, hole.bottom);
     }
     const [a, b, c, d] = ui.shades, h = hole.bottom - hole.top;
@@ -202,15 +215,7 @@ export function createTour({ steps, onEnd }) {
       else if (seek(index + 1, 1) >= 0) move(1);       // only Done ends the tour, not a held arrow key
     }
   }
-  // After the action, keep the newest line in sight as the followed part grows. Scrolling by hand still works.
-  function follow() {
-    const r = grown !== null && steps[index].follow ? box(steps[index].follow) : null;
-    if (!r || r.bottom - r.top <= grown + 1) return;
-    grown = r.bottom - r.top;
-    const below = r.bottom + EDGE + PAD - (phone() ? innerHeight - ui.pop.offsetHeight - 2 * EDGE : innerHeight);
-    if (below > 0) scrollBy({ top: below, behavior: 'instant' });
-  }
-  function frame() { follow(); place(); raf = requestAnimationFrame(frame); }
+  function frame() { place(); raf = requestAnimationFrame(frame); }
   const resized = () => { ui.pop.classList.toggle('tour-phone', phone()); reveal(); };
 
   function start() {

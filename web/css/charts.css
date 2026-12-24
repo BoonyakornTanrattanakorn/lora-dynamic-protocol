@@ -52,3 +52,15 @@
 .ch-tiprow span:first-child { color: var(--ink-2); }
 .ch-tiprow span:last-child { text-align: right; }
 .ch-tipbad { color: var(--critical-ink); font-weight: 600; }
+
+/* Fit mode: the charts fill the element exactly. Heights here match the constants in charts.js. */
+:where(.ch-host) { position: relative; }
+.ch-root.ch-fit { position: absolute; inset: 0; }
+.ch-fit .ch-plots:focus-visible { outline-offset: -2px; }
+.ch-fit .ch-panel { margin: 0; }
+.ch-fit .ch-chart { margin-top: 4px; }
+.ch-fit .ch-note { height: 18px; margin: 4px 8px 0 92px; padding: 0 8px; font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-fit .ch-foot { display: block; height: 18px; padding: 0 0 0 92px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-fit .ch-foot .ch-key { margin-right: 12px; vertical-align: top; }
+.ch-root text.ch-gtitle { fill: var(--ink); font-size: 12px; font-weight: 600; }
+.ch-fit .ch-tip { position: fixed; line-height: 1.3; }

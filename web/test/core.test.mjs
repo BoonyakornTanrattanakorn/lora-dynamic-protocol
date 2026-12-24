@@ -1,12 +1,12 @@
 // core.test.mjs: airtime, protocol, flight, channel and whole-simulation checks. Run with `node --test`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULTS, RANDOMNESS, FLIGHTS, SCRIPTS } from './config.js';
-import { airtime, sensitivity, packetsPerCycle, ldroOn, Rocket, Ground } from './protocol.js';
-import { rng } from './random.js';
-import { atmosphere, flyTrack, flightAt } from './flight.js';
-import { freeSpaceLoss, horizon, curvatureLoss, reflectionLoss, meanLink, monopoleGain } from './channel.js';
-import { createSim, runFlight, compareModes, getTrack } from './sim.js';
+import { DEFAULTS, RANDOMNESS, FLIGHTS, SCRIPTS } from '../js/sim/config.js';
+import { airtime, sensitivity, packetsPerCycle, ldroOn, Rocket, Ground } from '../js/sim/protocol.js';
+import { rng } from '../js/sim/random.js';
+import { atmosphere, flyTrack, flightAt } from '../js/sim/flight.js';
+import { freeSpaceLoss, horizon, curvatureLoss, reflectionLoss, meanLink, monopoleGain } from '../js/sim/channel.js';
+import { createSim, runFlight, compareModes, getTrack } from '../js/sim/sim.js';
 
 const D = DEFAULTS;
 const near = (actual, expected, tol, what = '') =>
@@ -180,7 +180,7 @@ test('two monopoles give +6 dB side-on, -6 dB end-on, and never more', () => {
   near(10 * Math.log10((10 ** (monopoleGain(Math.SQRT1_2, 3) / 10) - 10 ** -0.3) / (10 ** 0.3 - 10 ** -0.3)), -4.0, 0.05); // textbook pattern at 45 degrees
   for (let x = -1; x < 1; x += 0.01) assert.ok(monopoleGain(x, 3) <= 3 && monopoleGain(x, 3) >= -3 - 1e-9);
   const total = (state, c = D) => { const l = meanLink(state, c); return l.antRocket + l.antGround; };
-  const side = { phase: 'descent', x: 9500, h: 10, antM: 10, axis: [0, 1] }, over = { phase: 'ascent', x: -500, h: 5000, antM: 5000, axis: [0, 1] };
+  const side = { phase: 'descent', x: 9500, h: D.gsHeightM, antM: D.gsHeightM, axis: [0, 1] }, over = { phase: 'ascent', x: -500, h: 5000, antM: 5000, axis: [0, 1] };
   near(total(side), 6, 1e-6, 'side-on');
   near(total(over), -6, 1e-6, 'overhead');
   near(total({ ...over, axis: [1, 0] }), 0, 1e-6, 'overhead, but flying level');
@@ -225,13 +225,13 @@ test('every mode sees the same link and channel in each cycle', () => {
 test('frozen totals for the default flight, seed 1', () => {
   const totals = more => compareModes({ seed: 1, ...more }).map(r => [r.mode, r.packets, r.sent, r.longestBlackoutS, r.switches, r.cyclesApart]);
   assert.deepEqual(totals(), [
-    ['adaptive', 16842, 17055, 3, 2, 0],
-    [0, 1765, 1844, 1, 0, 0],
-    [1, 5300, 6454, 6, 0, 0],
-    [2, 9286, 11525, 20, 0, 0],
+    ['adaptive', 16570, 17055, 90, 2, 0],
+    [0, 1484, 1844, 90, 0, 0],
+    [1, 5194, 6454, 90, 0, 0],
+    [2, 9275, 11525, 90, 0, 0],
     [3, 16695, 20745, 90, 0, 0],
   ]);
-  assert.deepEqual(totals({ antennaSwingDb: 0 }), [      // same gain in all directions
+  assert.deepEqual(totals({ antennaSwingDb: 0, gsHeightM: 10 }), [      // same gain in all directions, higher ground antenna
     ['adaptive', 16710, 17055, 3, 2, 0],
     [0, 1629, 1844, 3, 0, 0],
     [1, 5194, 6454, 90, 0, 0],

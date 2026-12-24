@@ -27,7 +27,7 @@ export const DEFAULTS = {
   // flight
   ...FLIGHTS['10km'], launchDeg: 85, windMs: 5, padS: 30, tailS: 90,
   // ground station and propagation
-  gsHeightM: 10, padDistM: 500, padAntM: 2, landedAntM: 0.3, landedLossDb: 10, curvature: true,
+  gsHeightM: 2, padDistM: 500, padAntM: 2, landedAntM: 0.3, landedLossDb: 10, curvature: true,
   // randomness
   randomness: 'typical', ...RANDOMNESS.typical,
   seed: 1,

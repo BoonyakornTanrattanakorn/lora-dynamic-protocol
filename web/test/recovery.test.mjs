@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lossGroups, recovery } from './recovery.js';
-import { runFlight } from './sim.js';
-import { RANDOMNESS, FLIGHTS, SCRIPTS } from './config.js';
-import { rng } from './random.js';
+import { lossGroups, recovery } from '../js/recovery.js';
+import { runFlight } from '../js/sim/sim.js';
+import { RANDOMNESS, FLIGHTS, SCRIPTS } from '../js/sim/config.js';
+import { rng } from '../js/sim/random.js';
 
 const calm = { ...RANDOMNESS.off, randomness: 'off' };
 const lose = (from, n, inject) => Object.fromEntries(Array.from({ length: n }, (_, i) => [from + i, inject]));
